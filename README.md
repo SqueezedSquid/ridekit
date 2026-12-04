@@ -18,3 +18,5 @@ Place autocomplete: OpenStreetMap via Photon (public best-effort service) plus O
 UI update: grouped kit cards, readable default Large font with local size setting, short severity-coded expandable alerts, Thermo SVG and PNG home screen icon. Warning thresholds remain unchanged; visual text distinguishes estimated risk from certainty.
 
 Ride guide: concise context-dependent actions for climbing, descending, hands, rain and layers. Internal heuristic scores stay internal; no displayed pseudo-temperature or repeated generic per-item explanation.
+
+Sync overview: three-way comparison of local item edits, previously stored shared config and new shared config. Unchanged fields follow remote updates; conflicting local fields remain active until user chooses. First migration without previous snapshot preserves differences. Local calibration conflicts shown separately. ChatGPT text export omits location labels and raw GPS, includes user notes (review before sharing), recommended kit and ride ratings; backups remain separate. Network-only config refresh avoids marking cached data as live.

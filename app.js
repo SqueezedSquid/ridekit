@@ -14,10 +14,88 @@ const timeLabel=t=>new Date(t*1000).toLocaleTimeString('sl-SI',{hour:'2-digit',m
 const tempLabel=t=>Number.isFinite(t)?(t>0?'+':'')+Math.round(t)+' °C':'—';
 const clone=x=>JSON.parse(JSON.stringify(x));
 const config=()=>shared?{...shared,items:[...shared.items.map(x=>({...x,...overrides[x.id]})),...Object.values(overrides).filter(x=>!shared.items.some(y=>y.id===x.id))],preferences:{...shared.preferences,...prefs}}:null;
+// Compare local full-item edits against the previous shared snapshot, not against the new one.
+const sameValue=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+const gearFields=['name','size','category','label','note','min','max','warmth','preferred','disabled','rangeSource'];
+const prefLabels={trunk:'Trup',legs:'Noge',feet:'Stopala',hands:'Dlani'};
+const fieldLabels={name:'Ime',size:'Velikost',category:'Kategorija',label:'Vrsta',note:'Opombe',min:'Spodnja meja',max:'Zgornja meja',warmth:'Izolacija',preferred:'Prednost',disabled:'Ni v uporabi',rangeSource:'Vir območja'};
+const normalizeField=(k,v)=>['disabled','preferred'].includes(k)?!!v:(v??null);
+const fieldEqual=(k,a,b)=>sameValue(normalizeField(k,a),normalizeField(k,b));
+function mergeShared(previous,next,local,personal,existing=[]){
+ const merged={...local},conflicts=[...existing],changes=[];
+ const oldItems=previous?.items||[],newItems=next.items||[];
+ const addConflict=x=>{const i=conflicts.findIndex(c=>c.key===x.key);if(i>=0)conflicts[i]=x;else conflicts.push(x)};
+ for(const remote of newItems){
+   const old=oldItems.find(x=>x.id===remote.id),edit=local[remote.id];
+   if(!old)changes.push('Dodano: '+remote.name);
+   else if(gearFields.some(k=>!fieldEqual(k,old[k],remote[k])))changes.push('Posodobljeno: '+remote.name);
+   if(!edit)continue;
+   // Old installations stored full item overrides. With no previous snapshot, preserve all differences.
+   const base=old||remote, updated={...remote};
+   for(const k of gearFields){
+     const edited=Object.hasOwn(edit,k)&&!fieldEqual(k,edit[k],base[k]);
+     const pending=conflicts.find(x=>x.key==='gear:'+remote.id+':'+k);
+     if(edited||pending){
+       const value=Object.hasOwn(edit,k)?edit[k]:base[k];
+       if(!fieldEqual(k,value,remote[k])){
+         updated[k]=value;
+         if(pending||(!fieldEqual(k,base[k],remote[k])&&edited))addConflict({key:'gear:'+remote.id+':'+k,type:'gear',id:remote.id,field:k,name:remote.name+' · '+fieldLabels[k],local:value??null,remote:remote[k]??null});
+       }else{const i=conflicts.findIndex(x=>x.key==='gear:'+remote.id+':'+k);if(i>=0)conflicts.splice(i,1)}
+     }
+   }
+   if(gearFields.some(k=>!fieldEqual(k,updated[k],remote[k])))merged[remote.id]=updated;else delete merged[remote.id];
+ }
+ for(const old of oldItems.filter(x=>!newItems.some(y=>y.id===x.id))){
+   changes.push('Odstranjeno: '+old.name);
+   if(local[old.id])addConflict({key:'remove:'+old.id,type:'remove',id:old.id,name:old.name+' · odstranitev',local:local[old.id].name,remote:null});
+ }
+ for(const [k,v] of Object.entries(next.preferences||{})){
+   if(Object.hasOwn(personal,k)&&!sameValue(personal[k],v)&&previous&&(!sameValue(previous.preferences?.[k],v)||conflicts.some(x=>x.key==='pref:'+k)))addConflict({key:'pref:'+k,type:'pref',field:k,name:'Osebna nastavitev · '+(prefLabels[k]||k),local:personal[k],remote:v});
+ }
+ if(previous&&!sameValue(previous.rules,next.rules))changes.push('Posodobljena pravila oblačenja');
+ if(previous&&!sameValue(previous.preferences,next.preferences))changes.push('Posodobljene privzete temperaturne nastavitve');
+ return {merged,conflicts,changes};
+}
 const validConfig=c=>c&&c.schema===1&&typeof c.version==='string'&&Array.isArray(c.items)&&c.items.every(x=>typeof x.id==='string'&&typeof x.name==='string'&&categories[x.category])&&Array.isArray(c.rules?.top)&&c.rules.top.length>0&&c.rules.top.every(x=>Number.isFinite(x.below)&&Array.isArray(x.ids))&&['legs','shoes','deep','socks','gloves'].every(k=>Number.isFinite(c.rules[k]))&&c.preferences&&typeof c.preferences==='object';
+let syncInfo=read('syncInfo',{checked:null,changes:[],conflicts:[]}),syncBusy=false;
+function saveSync(){store('syncInfo',syncInfo)}
+function syncValue(v,field){if(v===null||v===undefined)return 'Ni nastavljeno';if(typeof v==='boolean')return v?'Da':'Ne';return String(v)+(['min','max'].includes(field)?' °C':'')}
+function renderSync(){
+ const el=$('syncOverview');if(!el)return;
+ const conflicts=syncInfo.conflicts||[],changes=syncInfo.changes||[];
+ el.innerHTML='<div class="between"><strong>'+esc(syncInfo.checked?'Zadnja spletna sinhronizacija':'Še ni spletne sinhronizacije')+'</strong><button class="mini" id="syncNow">↻ Preveri</button></div><p class="hint">'+esc(syncInfo.checked?new Date(syncInfo.checked).toLocaleString('sl-SI')+' · '+(shared?.version||''):'')+'</p>'+
+ (changes.length?'<div class="syncChanges">'+changes.map(x=>'<p>✓ '+esc(x)+'</p>').join('')+'</div>':'<p class="hint">Ni zabeleženih novih sprememb.</p>')+
+ '<p class="hint">Dnevnik, priljubljene ture in osebne nastavitve ostanejo na telefonu.</p>'+
+ (conflicts.length?'<h3 class="syncConflictTitle">'+conflicts.length+' '+(conflicts.length===1?'konflikt':'konfliktov')+' · izberi vrednost</h3>'+conflicts.map((x,i)=>'<div class="syncConflict"><strong>'+esc(x.name)+'</strong><button data-resolve="'+i+'" data-use="local">Obdrži lokalno · '+esc(syncValue(x.local,x.field))+'</button><button data-resolve="'+i+'" data-use="remote">Uporabi GitHub · '+esc(x.type==='remove'?'Odstrani':syncValue(x.remote,x.field))+'</button></div>').join(''):'<p class="accent">✓ Brez konfliktov</p>');
+ $('syncNow').onclick=sync;
+ el.querySelectorAll('[data-resolve]').forEach(b=>b.onclick=()=>resolveSync(+b.dataset.resolve,b.dataset.use));
+ $('syncCount').textContent=conflicts.length?' · '+conflicts.length+' ⚠':'';
+}
+function resolveSync(i,use){
+ const x=syncInfo.conflicts[i];if(!x)return;
+ if(use==='remote'){
+   if(x.type==='pref')delete prefs[x.field];
+   if(x.type==='remove')delete overrides[x.id];
+   if(x.type==='gear'&&overrides[x.id]){
+     const remote=shared.items.find(y=>y.id===x.id);if(remote){
+       if(Object.hasOwn(remote,x.field))overrides[x.id][x.field]=remote[x.field];else delete overrides[x.id][x.field];
+       if(gearFields.every(k=>fieldEqual(k,overrides[x.id][k],remote[k])))delete overrides[x.id];
+     }
+   }
+ }
+ syncInfo.conflicts.splice(i,1);store('overrides',overrides);store('prefs',prefs);saveSync();renderGear();refreshQuick();if(lastTour)renderTour();
+}
 async function sync(){
- try{const r=await fetch('./config.json?refresh='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const c=await r.json();if(!validConfig(c))throw Error('Neveljavna konfiguracija');shared=c;store('shared',shared);$('status').textContent=navigator.onLine?'Garderoba '+c.version+' · preverjena':'Garderoba '+c.version+' · lokalna kopija';}
- catch(e){$('status').textContent=shared?'Garderoba · zadnja shranjena različica':'Garderoba ni dosegljiva. Prvi zagon zahteva internet.';}
+ if(syncBusy)return;syncBusy=true;
+ try{
+  const r=await fetch('./config.json?refresh='+Date.now(),{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const c=await r.json();if(!validConfig(c))throw Error('Neveljavna konfiguracija');
+  const next=mergeShared(shared,c,overrides,prefs,syncInfo.conflicts||[]);
+  overrides=next.merged;syncInfo.conflicts=next.conflicts;
+  if(next.changes.length||!shared)syncInfo.changes=next.changes;
+  syncInfo.checked=new Date().toISOString();shared=c;store('shared',shared);store('overrides',overrides);saveSync();
+  $('status').textContent='Garderoba '+c.version+' · sinhronizirana'+(next.conflicts.length?' · '+next.conflicts.length+' konfliktov':'');
+ }catch(e){$('status').textContent=shared?'Garderoba · zadnja shranjena različica':'Garderoba ni dosegljiva. Prvi zagon zahteva internet.';}
+ finally{syncBusy=false}
  if(shared){$('version').textContent='RIDEKIT V1 · podatki '+shared.version+(Object.keys(overrides).length?' · lokalne spremembe':'');renderGear();renderFavorites();await refreshQuick();if(lastTour)renderTour();}
 }
 function bindSelect(id,values){$(id).innerHTML=values.map(([value,label])=>'<option value="'+esc(value)+'">'+esc(label)+'</option>').join('')}
@@ -287,7 +365,7 @@ $('plan').onclick=plan;
 $('saveFavorite').onclick=()=>{const name=$('favoriteName').value.trim();const spec=tourSpec();if(!name||spec.stops.some(s=>!s.same&&!s.location)||spec.stops.some((s,i)=>i>0&&s.offset<=spec.stops[i-1].offset)){ $('tourMessage').textContent='Vnesi ime, veljavne lokacije in naraščajoče čase.';return}favorites.push({id:Date.now(),name,spec});store('favorites',favorites);$('favoriteName').value='';renderFavorites()};
 function loadFavorite(f){$('routeType').value=f.spec.type;for(const k of ['Terrain','Effort','Sun'])$('tour'+k).value=f.spec[k.toLowerCase()];stops=clone(f.spec.stops);$('tourStart').value=localTime();showTab('tour');renderStops();plan()}
 function renderFavorites(){for(const id of ['favoritesQuick','favoritesTour']){const el=$(id);el.innerHTML='';if(!favorites.length)continue;if(id==='favoritesQuick'){const p=document.createElement('p');p.className='hint';p.textContent='Priljubljene ture';el.append(p)}const bar=document.createElement('div');bar.className='pillbar';for(const f of favorites){const b=document.createElement('button');b.textContent=f.name;b.onclick=()=>loadFavorite(f);bar.append(b);if(id==='favoritesTour'){const del=document.createElement('button');del.textContent='×';del.setAttribute('aria-label','Izbriši '+f.name);del.onclick=()=>{if(confirm('Izbrišem priljubljeno turo?')){favorites=favorites.filter(x=>x.id!==f.id);store('favorites',favorites);renderFavorites()}};bar.append(del)}}el.append(bar)}}
-function renderGear(){if(!shared)return;const c=config();$('gearList').innerHTML=Object.entries(categories).map(([category,label])=>{const group=c.items.filter(x=>x.category===category);return group.length?'<article><h3>'+esc(label)+'</h3>'+group.map(x=>itemRow(x,[x.size?'Vel. '+x.size:'',x.min!=null&&x.max!=null?x.min+'–'+x.max+' °C':'',x.disabled?'Ni v uporabi':'',overrides[x.id]?'Lokalno urejeno':''].filter(Boolean).join(' · '),'<button data-edit="'+esc(x.id)+'">Uredi</button>')).join('')+'</article>':''}).join('');
+function renderGear(){renderSync();if(!shared)return;const c=config();$('gearList').innerHTML=Object.entries(categories).map(([category,label])=>{const group=c.items.filter(x=>x.category===category);return group.length?'<article><h3>'+esc(label)+'</h3>'+group.map(x=>itemRow(x,[x.size?'Vel. '+x.size:'',x.min!=null&&x.max!=null?x.min+'–'+x.max+' °C':'',x.disabled?'Ni v uporabi':'',overrides[x.id]?'Lokalno urejeno':''].filter(Boolean).join(' · '),'<button data-edit="'+esc(x.id)+'">Uredi</button>')).join('')+'</article>':''}).join('');
  $('gearList').querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editGear(b.dataset.edit));
  $('temperatureTable').innerHTML='<table><thead><tr><th>°C</th><th>Trup / noge / stopala / dlani</th></tr></thead><tbody>'+[-5,-3,0,3,6,9,12,15,18,22,26,30].map(t=>{const out=recommend(c,[{temp:t,time:0,wind:0,solar:0,rain:0,precip:0}],{terrain:'flat',effort:'moderate',sun:'mixed',duration:2});return '<tr><td>'+t+'</td><td>'+out.result.map(x=>esc(c.items.find(y=>y.id===x.id).name)).join(' · ')+(out.warnings.length?' <span class="accent">⚠</span>':'')+'</td></tr>'}).join('')+'</tbody></table><p class="hint">Suho, ravnina, zmeren napor, brez sonca. Okvirne meje; pod ničlo in v gorah preveri opozorila.</p>';
  $('preferences').innerHTML=Object.entries({trunk:'Trup',legs:'Noge',feet:'Stopala',hands:'Dlani'}).map(([k,label])=>'<label>'+label+' · '+(c.preferences[k]||0)+'<input type="range" min="-4" max="4" step=".5" value="'+(c.preferences[k]||0)+'" data-pref="'+k+'"></label>').join('');
@@ -295,8 +373,8 @@ function renderGear(){if(!shared)return;const c=config();$('gearList').innerHTML
 }
 function editGear(id){if(!shared){alert('Garderoba še ni naložena.');return}editId=id;const x=config().items.find(x=>x.id===id)||{category:'base',warmth:2};for(const [k,v] of Object.entries({Name:x.name,Size:x.size,Category:x.category,Min:x.min,Max:x.max,Warmth:x.warmth,Label:x.label,Note:x.note}))$('g'+k).value=v??'';$('gPreferred').checked=!!x.preferred;$('gDisabled').checked=!!x.disabled;$('gearDialog').showModal()}
 $('addGear').onclick=()=>editGear(null);$('cancelGear').onclick=()=>$('gearDialog').close();
-$('gearForm').onsubmit=e=>{e.preventDefault();const min=$('gMin').value===''?null:+$('gMin').value,max=$('gMax').value===''?null:+$('gMax').value;if(min!==null&&max!==null&&min>max){alert('Spodnja meja mora biti manjša od zgornje.');return}const id=editId||'local-'+Date.now();overrides[id]={id,name:$('gName').value.trim(),size:$('gSize').value,category:$('gCategory').value,min,max,warmth:+$('gWarmth').value,label:$('gLabel').value,note:$('gNote').value,preferred:$('gPreferred').checked,disabled:$('gDisabled').checked};store('overrides',overrides);$('gearDialog').close();renderGear();refreshQuick();if(lastTour)renderTour()};
-$('clearOverrides').onclick=()=>{if(confirm('Odstranim vse lokalne spremembe garderobe? GitHub podatki ostanejo.')){overrides={};store('overrides',overrides);renderGear();refreshQuick();if(lastTour)renderTour()}};
+$('gearForm').onsubmit=e=>{e.preventDefault();const min=$('gMin').value===''?null:+$('gMin').value,max=$('gMax').value===''?null:+$('gMax').value;if(min!==null&&max!==null&&min>max){alert('Spodnja meja mora biti manjša od zgornje.');return}const id=editId||'local-'+Date.now();overrides[id]={...config().items.find(x=>x.id===id),id,name:$('gName').value.trim(),size:$('gSize').value,category:$('gCategory').value,min,max,warmth:+$('gWarmth').value,label:$('gLabel').value,note:$('gNote').value,preferred:$('gPreferred').checked,disabled:$('gDisabled').checked};const remote=shared.items.find(x=>x.id===id);if(remote&&gearFields.every(k=>fieldEqual(k,remote[k],overrides[id][k])))delete overrides[id];syncInfo.conflicts=(syncInfo.conflicts||[]).filter(x=>x.id!==id||x.type!=='gear'||!remote||!fieldEqual(x.field,overrides[id]?.[x.field]??remote[x.field],remote[x.field])).map(x=>x.id===id&&x.type==='gear'?{...x,local:overrides[id]?.[x.field]??null}:x);saveSync();store('overrides',overrides);$('gearDialog').close();renderGear();refreshQuick();if(lastTour)renderTour()};
+$('clearOverrides').onclick=()=>{if(confirm('Odstranim vse lokalne spremembe garderobe? GitHub podatki ostanejo.')){overrides={};syncInfo.conflicts=(syncInfo.conflicts||[]).filter(x=>x.type==='pref');saveSync();store('overrides',overrides);renderGear();refreshQuick();if(lastTour)renderTour()}};
 const parts=['Trup','Noge','Stopala','Dlani'],partKeys=['trunk','legs','feet','hands'];let scores=[null,null,null,null],phaseScores={};
 function ratings(){const options=[[-1,'❄'],[0,'✓'],[1,'♨']];$('ratings').innerHTML=parts.map((p,i)=>'<div class="rating"><span>'+p+'</span>'+options.map(([v,s])=>'<button aria-label="'+p+' '+['zeblo','idealno','prevroče'][v+1]+'" data-part="'+i+'" data-value="'+v+'" class="'+(scores[i]===v?'selected':'')+'">'+s+'</button>').join('')+'</div>').join('');$('ratings').querySelectorAll('button').forEach(b=>b.onclick=()=>{scores[+b.dataset.part]=+b.dataset.value;ratings()});$('phaseRatings').innerHTML=parts.map((p,i)=>['Vzpon','Spust'].map((ph,j)=>'<div class="rating"><span>'+p+' · '+ph+'</span>'+options.map(([v,s])=>'<button data-phasekey="'+i+'-'+j+'" data-value="'+v+'" class="'+(phaseScores[i+'-'+j]===v?'selected':'')+'">'+s+'</button>').join('')+'</div>').join('')).join('');$('phaseRatings').querySelectorAll('button').forEach(b=>b.onclick=()=>{phaseScores[b.dataset.phasekey]=+b.dataset.value;ratings()})}
 $('allIdeal').onclick=()=>{scores=[0,0,0,0];ratings()};
@@ -305,9 +383,9 @@ $('saveLog').onclick=()=>{const x=context||lastQuick;if(!x||!x.recommendation){a
  // A conservative personal adjustment only after three matching general ratings in similar conditions; never suppress manufacturer warnings.
  for(let i=0;i<4;i++){const v=scores[i];if(v===null||v===0)continue;const recent=logs.filter(l=>l.scores[i]===v&&Math.abs((l.context?.recommendation?.cold??99)-x.recommendation.cold)<=3&&l.context?.opt?.terrain===x.opt.terrain&&l.context?.opt?.effort===x.opt.effort);if(recent.length>=3&&recent.length%3===0){const k=partKeys[i];prefs[k]=Math.max(-4,Math.min(4,(prefs[k]??shared.preferences[k]??0)-v*.5))}}
  store('prefs',prefs);scores=[null,null,null,null];phaseScores={};$('logNote').value='';context=null;renderLog();renderGear();refreshQuick();if(lastTour)renderTour();$('status').textContent='Izkušnja shranjena lokalno.'};
-$('export').onclick=()=>{const blob=new Blob([JSON.stringify({schema:1,overrides,prefs,logs,favorites,quick},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ridekit-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
+$('export').onclick=()=>{const blob=new Blob([JSON.stringify({schema:1,overrides,prefs,logs,favorites,quick,syncInfo,sharedVersion:shared?.version},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ridekit-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
 $('import').onclick=()=>$('importFile').click();
-$('importFile').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const x=JSON.parse(await file.text());if(x.schema!==1||!Array.isArray(x.logs)||!Array.isArray(x.favorites)||!x.overrides||!x.prefs||typeof x.overrides!=='object'||Object.values(x.overrides).some(y=>!y||typeof y.id!=='string'||typeof y.name!=='string'||!categories[y.category])||x.logs.some(l=>!Array.isArray(l.scores)||l.scores.length!==4)||x.favorites.some(f=>!f.spec||!Array.isArray(f.spec.stops)))throw Error('Neveljavna varnostna kopija');if(!confirm('Uvoz bo nadomestil lokalne podatke. Nadaljujem?'))return;overrides=x.overrides;prefs=x.prefs;logs=x.logs;favorites=x.favorites;for(const [k,v] of Object.entries({overrides,prefs,logs,favorites}))store(k,v);if(x.quick?.location&&Number.isFinite(x.quick.location.lat)&&Number.isFinite(x.quick.location.lon)){quick=x.quick;store('quick',quick);for(const k of ['duration','terrain','effort','sun'])$(k).value=quick[k]}renderGear();renderFavorites();renderLog();refreshQuick()}catch(e){alert(e.message)}finally{e.target.value=''}};
+$('importFile').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const x=JSON.parse(await file.text());if(x.schema!==1||!Array.isArray(x.logs)||!Array.isArray(x.favorites)||!x.overrides||!x.prefs||typeof x.overrides!=='object'||Object.values(x.overrides).some(y=>!y||typeof y.id!=='string'||typeof y.name!=='string'||!categories[y.category])||x.logs.some(l=>!Array.isArray(l.scores)||l.scores.length!==4)||x.favorites.some(f=>!f.spec||!Array.isArray(f.spec.stops)))throw Error('Neveljavna varnostna kopija');if(!confirm('Uvoz bo nadomestil lokalne podatke. Nadaljujem?'))return;overrides=x.overrides;prefs=x.prefs;logs=x.logs;favorites=x.favorites;syncInfo={checked:null,changes:['Uvožena lokalna varnostna kopija'],conflicts:[]};saveSync();for(const [k,v] of Object.entries({overrides,prefs,logs,favorites}))store(k,v);if(x.quick?.location&&Number.isFinite(x.quick.location.lat)&&Number.isFinite(x.quick.location.lon)){quick=x.quick;store('quick',quick);for(const k of ['duration','terrain','effort','sun'])$(k).value=quick[k]}renderGear();renderFavorites();renderLog();refreshQuick()}catch(e){alert(e.message)}finally{e.target.value=''}};
 function showTab(next){tab=next;for(const id of ['quick','tour','gear','log'])$(id).hidden=id!==next;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===next));if(next==='log')renderLog();if(next==='gear')renderGear();if(next==='tour')renderStops();window.scrollTo(0,0)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 $('sync').onclick=sync;renderStops();renderLog();sync();if(navigator.permissions?.query){navigator.permissions.query({name:'geolocation'}).then(p=>{if(p.state==='granted'&&[LJ.name,'Trenutna lokacija'].includes(quick.location.name))gps().then(loc=>{quick.location=loc;rememberQuick();refreshQuick()}).catch(()=>{})}).catch(()=>{})}
@@ -317,3 +395,28 @@ if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.
 const fontSize=$('fontSize');const savedFont=read('fontSize','large');fontSize.value=['normal','large','xlarge'].includes(savedFont)?savedFont:'large';
 function applyFont(){document.documentElement.dataset.fontSize=fontSize.value;store('fontSize',fontSize.value)}
 fontSize.addEventListener('change',applyFont);applyFont();
+
+function chatReport(c,records,localPrefs){
+ const lines=['RideKit – povzetek za ChatGPT','Različica garderobe: '+(c?.version||'neznana'),'Število voženj: '+records.length,'','OPREMA'];
+ for(const x of c?.items||[])lines.push('- '+x.name+' ('+(x.label||x.category)+')'+(x.size?' · '+x.size:'')+(x.disabled?' · ni v uporabi':'')+(x.min!=null||x.max!=null?' · '+(x.min??'—')+' do '+(x.max??'—')+' °C':'')+(x.note?' · '+x.note:''));
+ lines.push('','OSEBNA KALIBRACIJA (pozitivno = potreba po več toplote)');
+ for(const k of Object.keys(prefLabels))lines.push(prefLabels[k]+': '+(localPrefs[k]??c?.preferences?.[k]??0));
+ lines.push('','DNEVNIK');
+ const ratings=v=>v===-1?'zeblo':v===0?'idealno':v===1?'prevroče':'—';
+ for(const l of records){
+   const x=l.context||{},o=x.opt||{},r=x.recommendation||{},s=x.samples||[];
+   const winds=s.map(t=>t.wind).filter(Number.isFinite),gusts=s.map(t=>t.gust).filter(Number.isFinite);
+   const name=id=>c?.items.find(i=>i.id===id)?.name||id;
+   lines.push('',new Date(l.date).toLocaleDateString('sl-SI')+' · '+(o.duration??'—')+' h · '+(o.terrain||'—')+' · '+(o.effort||'—')+' · '+(o.sun||'—'),
+     'Temperatura: '+(r.cold??'—')+' do '+(r.warm??'—')+' °C; veter: '+(winds.length?Math.round(Math.max(...winds)):'—')+' km/h; sunki: '+(gusts.length?Math.round(Math.max(...gusts)):'—')+' km/h; padavine: '+(r.wet?'možne':'ne / neznano')+(x.manual?' · ročni vnos':'')+(o.stale?' · shranjena napoved':''),
+     'Priporočena oprema: '+(r.result||[]).map(t=>name(t.id)).join(', '),'Rezerva: '+(r.pack||[]).map(t=>name(t.id)).join(', '),
+     'Ocena: '+Object.values(prefLabels).map((p,i)=>p+': '+ratings(l.scores?.[i])).join(' · '));
+   for(const [k,v] of Object.entries(l.phaseScores||{})){const [i,j]=k.split('-').map(Number);lines.push((Object.values(prefLabels)[i]||'Predel')+' '+(j===0?'vzpon':'spust')+': '+ratings(v))}
+   if(l.note)lines.push('Opombe: '+l.note);
+ }
+ lines.push('','Opomba: navedena oprema je priporočena, ne nujno dejansko oblečena. Ne sklepaj o potrjeni primernosti samo iz algoritma.');
+ return lines.join('\n');
+}
+$('chatExport').onclick=()=>{const el=$('chatPreview');el.value=chatReport(config(),logs,prefs);el.hidden=false;$('chatActions').hidden=false;el.scrollIntoView({block:'nearest'})};
+$('copyChat').onclick=async()=>{const el=$('chatPreview');try{await navigator.clipboard.writeText(el.value);$('status').textContent='Povzetek kopiran.'}catch{el.focus();el.select();alert('Označeno besedilo kopiraj ročno.')}};
+$('downloadChat').onclick=()=>{const blob=new Blob([$('chatPreview').value],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='ridekit-za-chatgpt.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
