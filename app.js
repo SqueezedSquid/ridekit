@@ -8,7 +8,7 @@ const paths={base:'M23 12 L13 16 L3 43 L12 47 L22 25 V59 H48 V25 L58 47 L67 43 L
 const icon=x=>'<div class="ico"><svg viewBox="0 0 70 70" aria-hidden="true"><path d="'+(paths[x.id==='edr'?'longjersey':x.id]||paths[x.category]||paths.base)+'" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>';
 const LJ={name:'Ljubljana',lat:46.0569,lon:14.5058,elevation:295};
 let shared=read('shared',null),overrides=read('overrides',{}),prefs=read('prefs',{}),logs=read('logs',[]),favorites=read('favorites',[]),quick=read('quick',{location:LJ,duration:2,terrain:'rolling',effort:'moderate',sun:'mixed'}),weatherCache=read('weather',{}),tab='quick',quickToken=0,tourToken=0,lastQuick=null,lastTour=null,context=null,editId=null;
-let stops=[{location:quick.location,query:'',offset:0,phase:'flat',same:false},{location:null,query:'',offset:3,phase:'up',same:false},{location:quick.location,query:'',offset:5,phase:'down',same:true}];
+let stops=[{location:quick.location,query:'',offset:0,phase:'auto',same:false},{location:null,query:'',offset:3,phase:'auto',same:false},{location:quick.location,query:'',offset:5,phase:'auto',same:true}];
 const localTime=(date=new Date())=>{const x=new Date(date.getTime()-date.getTimezoneOffset()*60000);return x.toISOString().slice(0,16)};
 const timeLabel=t=>new Date(t*1000).toLocaleTimeString('sl-SI',{hour:'2-digit',minute:'2-digit'});
 const tempLabel=t=>Number.isFinite(t)?(t>0?'+':'')+Math.round(t)+' °C':'—';
@@ -29,13 +29,13 @@ for(const k of ['Terrain','Effort','Sun'])$('tour'+k).value=quick[k.toLowerCase(
 function quickOptions(){return {terrain:$('terrain').value,effort:$('effort').value,sun:$('sun').value,duration:+$('duration').value}}
 function quickStart(){return $('startMode').value==='now'?Date.now()/1000:new Date($('quickTime').value).getTime()/1000}
 function rememberQuick(){Object.assign(quick,quickOptions());store('quick',quick)}
-function weatherKey(loc){return [loc.lat.toFixed(3),loc.lon.toFixed(3),Number.isFinite(loc.elevation)?loc.elevation:'auto'].join(',')}
+function weatherKey(loc){return ['v2',loc.lat.toFixed(3),loc.lon.toFixed(3),Number.isFinite(loc.elevation)?loc.elevation:'auto'].join(',')}
 async function forecast(loc,start,end){
  const key=weatherKey(loc),cached=weatherCache[key];
  const covers=o=>o&&o.data.hourly.time[0]<=Math.floor(start/3600)*3600&&o.data.hourly.time.at(-1)>=Math.ceil(end/3600)*3600;
  if(covers(cached)&&Date.now()-cached.fetched<10*60000&&navigator.onLine)return {...cached,stale:false};
  try{
-  const q=new URLSearchParams({latitude:loc.lat,longitude:loc.lon,hourly:'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m,direct_radiation,weather_code',timezone:'GMT',timeformat:'unixtime',forecast_days:'16',past_days:'1'});
+  const q=new URLSearchParams({latitude:loc.lat,longitude:loc.lon,hourly:'temperature_2m,relative_humidity_2m,precipitation,precipitation_probability,wind_speed_10m,wind_direction_10m,wind_gusts_10m,direct_radiation,weather_code,is_day',daily:'sunrise,sunset',timezone:'GMT',timeformat:'unixtime',forecast_days:'16',past_days:'1'});
   if(Number.isFinite(loc.elevation))q.set('elevation',loc.elevation);
   const r=await fetch('https://api.open-meteo.com/v1/forecast?'+q);if(!r.ok)throw Error('Vreme HTTP '+r.status);const data=await r.json();
   if(!Array.isArray(data.hourly?.time)||!Array.isArray(data.hourly?.temperature_2m))throw Error('Manjkajo urni podatki');
@@ -43,13 +43,49 @@ async function forecast(loc,start,end){
   weatherCache[key]=obj;const keys=Object.keys(weatherCache).sort((a,b)=>weatherCache[b].fetched-weatherCache[a].fetched);for(const k of keys.slice(24))delete weatherCache[k];store('weather',weatherCache);return {...obj,stale:false};
  }catch(e){if(covers(cached))return {...cached,stale:true};throw e;}
 }
+function daylightAt(obj,time){
+ const d=obj?.data?.daily;
+ if(d&&Array.isArray(d.sunrise)&&Array.isArray(d.sunset)){
+  for(let i=0;i<d.sunrise.length;i++){const rise=d.sunrise[i],set=d.sunset[i];if(Number.isFinite(rise)&&Number.isFinite(set)&&time>=rise&&time<set)return true}
+  if(d.sunrise.some(Number.isFinite)&&d.sunset.some(Number.isFinite))return false;
+ }
+ const h=obj?.data?.hourly;if(h?.time&&h.is_day){const i=Math.max(0,Math.min(h.time.length-1,Math.round((time-h.time[0])/3600)));if(h.is_day[i]===0||h.is_day[i]===1)return !!h.is_day[i]}
+ return null;
+}
+function precipitationFor(obj,start,end){
+ const h=obj?.data?.hourly;if(!h?.time||end<=start)return {mm:null,prob:null};
+ let mm=0,covered=0,prob=null;for(let i=0;i<h.time.length;i++){
+  const t=h.time[i],overlap=Math.max(0,Math.min(end,t)-Math.max(start,t-3600));if(!overlap)continue;
+  const amount=h.precipitation?.[i],chance=h.precipitation_probability?.[i];
+  if(Number.isFinite(amount)){mm+=amount*overlap/3600;covered+=overlap}
+  if(Number.isFinite(chance))prob=prob===null?chance:Math.max(prob,chance);
+ }
+ return {mm:covered>=end-start-.01?mm:null,prob};
+}
+function rideDaylight(obj,start,end){
+ const d=obj?.data?.daily;if(!d?.sunrise||!d?.sunset)return {label:'Dan/noč ni znano',night:null};
+ let seconds=0;for(let i=0;i<d.sunrise.length;i++)if(Number.isFinite(d.sunrise[i])&&Number.isFinite(d.sunset[i]))seconds+=Math.max(0,Math.min(end,d.sunset[i])-Math.max(start,d.sunrise[i]));
+ const duration=end-start,night=seconds<1;
+ const events=[...d.sunrise.filter(Number.isFinite).map(t=>({t,label:'Vzhod'})),...d.sunset.filter(Number.isFinite).map(t=>({t,label:'Zahod'}))].filter(x=>x.t>=start&&x.t<=end).sort((a,b)=>a.t-b.t);
+ return {night,label:night?'Nočna vožnja':seconds>=duration-1?'Dnevna vožnja':'Dan in noč',events};
+}
+const mmLabel=v=>Number.isFinite(v)?(v>0&&v<.05?'<0,1':v.toLocaleString('sl-SI',{minimumFractionDigits:1,maximumFractionDigits:1}))+' mm':'— mm';
 function atWeather(obj,time,loc,phase){
  const h=obj.data.hourly,idx=Math.max(0,Math.min(h.time.length-1,Math.floor((time-h.time[0])/3600))),j=Math.min(idx+1,h.time.length-1),f=Math.max(0,Math.min(1,(time-h.time[idx])/3600));
  const val=(k,maximum=false)=>{const a=h[k]?.[idx],b=h[k]?.[j];if(!Number.isFinite(a))return Number.isFinite(b)?b:null;if(!Number.isFinite(b))return a;return maximum&&f>0?Math.max(a,b):a+(b-a)*f};
- return {time,place:loc.name,elevation:loc.elevation??obj.data.elevation,temp:val('temperature_2m'),wind:val('wind_speed_10m'),gust:val('wind_gusts_10m',true),humidity:val('relative_humidity_2m'),rain:val('precipitation',true),precip:val('precipitation_probability',true),solar:val('direct_radiation'),code:val('weather_code'),phase};
+ return {time,place:loc.name,elevation:loc.elevation??obj.data.elevation,temp:val('temperature_2m'),wind:val('wind_speed_10m'),gust:val('wind_gusts_10m',true),humidity:val('relative_humidity_2m'),rain:val('precipitation',true),precip:val('precipitation_probability',true),solar:daylightAt(obj,time)===false?0:val('direct_radiation'),daylight:daylightAt(obj,time),code:val('weather_code'),phase};
 }
 const weatherEmoji=c=>c>=95?'⛈':c>=71&&c<=77?'❄':c>=51?'🌧':c>=45?'≋':c>=2?'☁':'☀';
-function weatherCard(samples,manual,stale){const s=samples[0],temps=samples.map(x=>x.temp).filter(Number.isFinite);$('place').textContent=s.place||quick.location.name;$('degrees').textContent=tempLabel(s.temp);$('weatherIcon').textContent=manual?(s.rain?'🌧':s.solar?'☀':'☁'):weatherEmoji(s.code??2);$('range').textContent=timeLabel(s.time)+'–'+timeLabel(samples.at(-1).time)+' · '+tempLabel(Math.min(...temps))+' do '+tempLabel(Math.max(...temps));$('conditions').textContent='Veter '+Math.round(s.wind??0)+' km/h · '+(s.humidity==null?'': 'Vlaga '+Math.round(s.humidity)+' % · ')+'Padavine '+(s.precip==null?'—':Math.round(s.precip)+' %')+(manual?' · ROČNO':stale?' · SHRANJENA NAPOVED':' · Open-Meteo');}
+function weatherCard(samples,manual,stale,summary={},override=false){
+ const s=samples[0],temps=samples.map(x=>x.temp).filter(Number.isFinite);$('place').textContent=s.place||quick.location.name;$('degrees').textContent=tempLabel(s.temp);
+ $('weatherIcon').textContent=(s.daylight===false||$('sun').value==='night')?'☾':manual?(s.rain?'🌧':s.solar?'☀':'☁'):weatherEmoji(s.code??2);
+ $('range').textContent=timeLabel(s.time)+'–'+timeLabel(samples.at(-1).time)+' · '+tempLabel(Math.min(...temps))+' do '+tempLabel(Math.max(...temps));
+ const peakWind=Math.max(...samples.map(x=>x.wind).filter(Number.isFinite)),maxProb=summary.prob;
+ $('conditions').textContent='Veter '+(Number.isFinite(peakWind)?Math.round(peakWind)+' km/h':'—')+' · '+(s.humidity==null?'': 'Vlaga '+Math.round(s.humidity)+' % · ')+'Padavine '+(maxProb==null?'—':Math.round(maxProb)+' %')+' · '+mmLabel(summary.mm)+' / vožnjo'+(manual?' · ROČNO':stale?' · SHRANJENA NAPOVED':override?' · Ročna temp. / Open-Meteo':' · Open-Meteo');
+ const daylight=summary.daylight;$('daylight').textContent=daylight?(daylight.label+(daylight.events?.length?' · '+daylight.events.map(x=>x.label+' '+timeLabel(x.t)).join(' · '):'')):(manual?'Dan/noč: ročna izbira':'');
+ $('sunAuto').textContent=$('sun').value==='night'?'· ročno: noč':daylight?.night?'· samodejno: noč':'';
+ if(!override&&Number.isFinite(s.temp))$('overrideTemp').value=Math.round(s.temp);
+}
 let debounce;
 function queueQuick(){rememberQuick();clearTimeout(debounce);debounce=setTimeout(refreshQuick,250)}
 async function refreshQuick(){
@@ -59,17 +95,19 @@ async function refreshQuick(){
  $('quickResult').innerHTML='<p class="hint">Pripravljam priporočilo…</p>';
  try{
   const times=[start];for(let t=Math.floor(start/3600)*3600+3600;t<end;t+=3600)times.push(t);times.push(end);
-  let samples,stale=false;
+  let samples,stale=false,summary={};const override=$("tempOverride").checked;const fixed=+$("overrideTemp").value;if(override&&($("overrideTemp").value===""||!Number.isFinite(fixed)||fixed< -30||fixed>50))throw Error("Vnesi temperaturo od −30 do 50 °C");
   if($('manual').checked){
-   const temp=+$('manualTemp').value,wind=+$('manualWind').value;if($('manualTemp').value===''||!Number.isFinite(temp)||temp< -30||temp>50||wind<0||wind>150)throw Error('Preveri ročni vnos vremena');
+   const temp=override?fixed:+$('manualTemp').value,wind=+$('manualWind').value;if((!override&&$('manualTemp').value==='')||!Number.isFinite(temp)||temp< -30||temp>50||wind<0||wind>150)throw Error('Preveri ročni vnos vremena');
    samples=times.map(time=>({time,place:quick.location.name,temp,wind,gust:wind,solar:+$('manualSun').value,rain:$('manualRain').checked?1:0,precip:$('manualRain').checked?100:0}));
-  }else{const o=await forecast(quick.location,start,end);stale=o.stale;samples=times.map(time=>atWeather(o,time,quick.location));}
+  }else{const o=await forecast(quick.location,start,end);stale=o.stale;summary={...precipitationFor(o,start,end),daylight:rideDaylight(o,start,end)};for(const event of summary.daylight.events||[])if(event.t>start&&event.t<end)times.push(event.t);times.sort((a,b)=>a-b);samples=times.map(time=>atWeather(o,time,quick.location));}
+  if(override)samples=samples.map(s=>({...s,temp:fixed}));
+  if(summary.daylight?.night||opt.sun==='night')samples=samples.map(s=>({...s,solar:0,daylight:false}));
   if(token!==quickToken)return;
   if(samples.some(s=>!Number.isFinite(s.temp)))throw Error('Napoved temperature ni popolna');
-  weatherCard(samples,$('manual').checked,stale);
-  lastQuick={samples,opt:{...opt,stale},label:'Quick start · '+quick.location.name,manual:$('manual').checked};
+  weatherCard(samples,$('manual').checked,stale,summary,override);
+  lastQuick={samples,opt:{...opt,stale},label:'Quick start · '+quick.location.name,manual:$('manual').checked||override};
   renderRecommendation('quickResult',lastQuick);
- }catch(e){if(token!==quickToken)return;lastQuick=null;$('degrees').textContent='—';$('range').textContent='Napoved ni dosegljiva';$('conditions').textContent='';$('quickResult').innerHTML='<p class="warning">'+esc(e.message)+' · Uporabi ročni način ali preveri povezavo.</p>';}
+ }catch(e){if(token!==quickToken)return;lastQuick=null;$('degrees').textContent='—';$('range').textContent='Napoved ni dosegljiva';$('conditions').textContent='';$('daylight').textContent='';$('sunAuto').textContent='';$('quickResult').innerHTML='<p class="warning">'+esc(e.message)+' · Uporabi ročni način ali preveri povezavo.</p>';}
 }
 function itemRow(item,reason='',action=''){return '<div class="kitrow">'+icon(item)+'<div><small>'+esc(item.label||categories[item.category])+'</small><strong>'+esc(item.name)+'</strong>'+(reason?'<small>'+esc(reason)+'</small>':'')+'</div>'+action+'</div>'}
 function renderRecommendation(id,ctx){
@@ -91,22 +129,40 @@ function choosePlaces(el,places,cb){el.innerHTML='';el.className='choices';if(!p
 async function gps(){if(!navigator.geolocation)throw Error('GPS ni na voljo');return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(p=>resolve({name:'Trenutna lokacija',lat:p.coords.latitude,lon:p.coords.longitude,elevation:Number.isFinite(p.coords.altitude)&&p.coords.altitudeAccuracy<50?p.coords.altitude:undefined}),()=>reject(Error('GPS ni dovoljen ali ni dosegljiv')),{enableHighAccuracy:false,timeout:10000,maximumAge:300000}))}
 $('gps').onclick=async()=>{try{quick.location=await gps();rememberQuick();refreshQuick()}catch(e){$('status').textContent=e.message+' · uporabljena zadnja lokacija'}};
 $('findQuick').onclick=async()=>{try{choosePlaces($('quickChoices'),await geocode($('quickPlace').value),loc=>{quick.location=loc;rememberQuick();refreshQuick()})}catch(e){$('quickChoices').textContent=e.message}};
-for(const k of ['duration','terrain','effort','sun','startMode','quickTime','manual','manualTemp','manualWind','manualRain','manualSun'])$(k).addEventListener('change',()=>{$('quickTimeRow').hidden=$('startMode').value==='now';queueQuick()});
+for(const k of ['duration','terrain','effort','sun','startMode','quickTime','manual','manualTemp','manualWind','manualRain','manualSun','tempOverride','overrideTemp'])$(k).addEventListener('change',()=>{$('quickTimeRow').hidden=$('startMode').value==='now';queueQuick()});
+$('overrideTemp').addEventListener('input',()=>{$('tempOverride').checked=true;queueQuick()});
+for(const [id,delta] of [['tempMinus',-1],['tempPlus',1]])$(id).onclick=()=>{$('tempOverride').checked=true;$('overrideTemp').value=Math.max(-30,Math.min(50,(+$('overrideTemp').value||0)+delta));queueQuick()};
 function renderStops(){
- const ret=$('routeType').value==='return';
- $('stops').innerHTML=stops.map((s,i)=>'<article class="stop"><div class="between"><strong>'+ (i===0?'◎ Štart':i===stops.length-1?(ret?'⚑ Povratek':'⚑ Cilj'):'◇ Postaja '+i)+'</strong>'+(i>0&&i<stops.length-1?'<button class="mini" data-remove="'+i+'">×</button>':'')+'</div><div class="fields"><label class="wide">Kraj<input data-query="'+i+'" placeholder="Ime kraja" value="'+esc(s.query||'')+'"></label><button data-find="'+i+'">Poišči</button><button data-gps="'+i+'">◎ GPS</button><label class="wide">Datum in ura prihoda<input data-offset="'+i+'" type="datetime-local" value="'+localTime(new Date((new Date($('tourStart').value).getTime()||Date.now())+s.offset*3600000))+'" '+(i===0?'disabled':'')+'></label><label>Faza ob prihodu<select data-phase="'+i+'"><option value="flat">Ravnina</option><option value="up">Vzpon</option><option value="down">Spust</option></select></label>'+(ret&&i===stops.length-1?'<label class="check wide"><input type="checkbox" data-same="'+i+'" '+(s.same?'checked':'')+'> Ista lokacija kot štart</label>':'')+'<label>Zemljepisna širina<input data-lat="'+i+'" type="number" step="any" value="'+esc(s.location?.lat??'')+'"></label><label>Zemljepisna dolžina<input data-lon="'+i+'" type="number" step="any" value="'+esc(s.location?.lon??'')+'"></label><label class="wide">Nadmorska višina (m, po želji)<input data-elev="'+i+'" type="number" value="'+esc(s.location?.elevation??'')+'"></label></div><div class="selectedPlace">'+esc(s.location?.name||'Lokacija še ni izbrana')+'</div><div id="choices'+i+'"></div></article>').join('');
- for(let i=0;i<stops.length;i++){const s=stops[i],q=k=>$('stops').querySelector('[data-'+k+'="'+i+'"]');q('phase').value=s.phase;q('query').oninput=e=>s.query=e.target.value;q('offset').onchange=e=>{s.offset=(new Date(e.target.value).getTime()-new Date($('tourStart').value).getTime())/3600000;if(!Number.isFinite(s.offset)){s.offset=0;renderStops()}invalidateTour()};q('phase').onchange=e=>{s.phase=e.target.value;invalidateTour()};
- q('find').onclick=async()=>{try{choosePlaces($('choices'+i),await geocode(s.query),loc=>{s.location=loc;s.same=false;invalidateTour();renderStops()})}catch(e){$('choices'+i).textContent=e.message}};
- q('gps').onclick=async()=>{try{s.location=await gps();s.same=false;invalidateTour();renderStops()}catch(e){$('choices'+i).textContent=e.message}};
- if(q('same'))q('same').onchange=e=>{s.same=e.target.checked;if(s.same)s.location=clone(stops[0].location);invalidateTour();renderStops()};
+ const ret=$('routeType').value==='return',target=ret?stops.length-2:stops.length-1;
+ const labels={flat:'Ravnina',rolling:'Razgibano',mountain:'Gorsko',easy:'Lahkotna',moderate:'Zmerna',hard:'Visoka',mixed:'Sonce in senca',forest:'Gozd',open:'Odprto',night:'Noč'};
+ $('tourProfile').textContent=[$('tourTerrain').value,$('tourEffort').value,$('tourSun').value].map(x=>labels[x]||x).join(' · ');
+ $('stops').innerHTML=stops.map((s,i)=>{
+ const returnStop=ret&&i===stops.length-1, same=returnStop&&s.same;
+ const date=new Date((new Date($('tourStart').value).getTime()||Date.now())+s.offset*3600000);
+ const loc=s.location;
+ return '<article class="stop compactStop"><div class="between"><strong>'+(i===0?'◎ Štart':returnStop?'↩ Povratek':i===target?'⚑ Cilj':'◇ Vmesna postaja')+'</strong>'+(i>0&&i<target?'<button class="mini" data-remove="'+i+'" aria-label="Odstrani postajo">×</button>':'')+'</div>'+
+ (returnStop?'<label class="check returnSame"><input type="checkbox" data-same="'+i+'" '+(same?'checked':'')+'> Nazaj na štart</label>':'')+
+ '<div class="fields stopFields"><label class="wide" '+(same?'hidden':'')+'>Kraj<div class="placeInput"><input data-query="'+i+'" placeholder="'+(i===0?'Ljubljana':'Poišči kraj')+'" value="'+esc(s.query||loc?.name||'')+'"><button class="mini" data-find="'+i+'">Išči</button>'+(i===0?'<button class="mini" data-gps="'+i+'" aria-label="GPS">◎</button>':'')+'</div></label>'+
+ (i>0?'<label class="wide">Ura prihoda<input data-offset="'+i+'" type="time" value="'+localTime(date).slice(11,16)+'"></label>':'')+'</div>'+
+ '<div class="selectedPlace">'+esc(same?'Ista lokacija kot štart':loc?loc.name+(Number.isFinite(loc.elevation)?' · '+Math.round(loc.elevation)+' m':''):'Izberi kraj iz rezultatov iskanja')+'</div><div id="choices'+i+'"></div>'+
+ '<details class="stopAdvanced"><summary>Podrobnosti lokacije</summary><div class="fields"><label>Faza<select data-phase="'+i+'"><option value="auto">Samodejno</option><option value="flat">Ravnina</option><option value="up">Vzpon</option><option value="down">Spust</option></select></label><label>Višina (m)<input data-elev="'+i+'" type="number" value="'+esc(loc?.elevation??'')+'"></label><label>Širina<input data-lat="'+i+'" type="number" step="any" value="'+esc(loc?.lat??'')+'"></label><label>Dolžina<input data-lon="'+i+'" type="number" step="any" value="'+esc(loc?.lon??'')+'"></label></div></details></article>';
+ }).join('');
+ for(let i=0;i<stops.length;i++){const s=stops[i],q=k=>$('stops').querySelector('[data-'+k+'="'+i+'"]');q('phase').value=s.phase||'auto';
+ q('query').oninput=e=>{s.query=e.target.value;s.location=null;invalidateTour()};
+ if(q('offset'))q('offset').onchange=e=>{const base=new Date($('tourStart').value),v=e.target.value;if(!v||!Number.isFinite(base.getTime()))return;const [hh,mm]=v.split(':').map(Number);const arrival=new Date(base);arrival.setHours(hh,mm,0,0);const previous=base.getTime()+stops[i-1].offset*3600000;while(arrival.getTime()<=previous)arrival.setDate(arrival.getDate()+1);s.offset=(arrival-base)/3600000;invalidateTour()};
+ q('phase').onchange=e=>{s.phase=e.target.value;invalidateTour()};
+ q('find').onclick=async()=>{try{choosePlaces($('choices'+i),await geocode(s.query||q('query').value),loc=>{s.location=loc;s.query=loc.name;s.same=false;invalidateTour();renderStops()})}catch(e){$('choices'+i).textContent=e.message}};
+ q('query').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();q('find').click()}};
+ if(q('gps'))q('gps').onclick=async()=>{try{s.location=await gps();s.query=s.location.name;s.same=false;invalidateTour();renderStops()}catch(e){$('choices'+i).textContent=e.message}};
+ if(q('same'))q('same').onchange=ev=>{s.same=ev.target.checked;if(s.same)s.location=clone(stops[0].location);invalidateTour();renderStops()};
  if(q('remove'))q('remove').onclick=()=>{stops.splice(i,1);invalidateTour();renderStops()};
  for(const k of ['lat','lon','elev'])q(k).onchange=()=>{const lat=q('lat').value,lon=q('lon').value,elev=q('elev').value;if(lat!==''&&lon!==''&&Math.abs(+lat)<=90&&Math.abs(+lon)<=180){s.location={name:s.query||s.location?.name||'Ročna točka',lat:+lat,lon:+lon,elevation:elev===''?undefined:+elev};s.same=false;invalidateTour()}else{s.location=null;invalidateTour()}};
  }
 }
 function invalidateTour(){tourToken++;lastTour=null;$('tourResult').innerHTML='';$('tourMessage').textContent='Spremembe · pridobi novo napoved.'}
-$('routeType').onchange=()=>{if($('routeType').value==='one'&&stops.length>2)stops.pop();else if($('routeType').value==='return'&&!stops.at(-1).same)stops.push({location:clone(stops[0].location),query:'',offset:stops.at(-1).offset+2,phase:'down',same:true});invalidateTour();renderStops()};
-$('addStop').onclick=()=>{if(stops.length>=8){$('tourMessage').textContent='Največ 8 postaj.';return}const i=stops.length-1;stops.splice(i,0,{location:null,query:'',offset:(stops[i-1].offset+stops[i].offset)/2,phase:'flat',same:false});invalidateTour();renderStops()};
-for(const k of ['tourTerrain','tourEffort','tourSun'])$(k).onchange=invalidateTour;$('tourStart').onchange=()=>{invalidateTour();renderStops()};
+$('routeType').onchange=()=>{if($('routeType').value==='one'&&stops.length>2)stops.pop();else if($('routeType').value==='return'&&!stops.at(-1).same)stops.push({location:clone(stops[0].location),query:'',offset:stops.at(-1).offset+2,phase:'auto',same:true});invalidateTour();renderStops()};
+$('addStop').onclick=()=>{if(stops.length>=8){$('tourMessage').textContent='Največ 8 postaj.';return}const i=$('routeType').value==='return'?stops.length-2:stops.length-1;stops.splice(i,0,{location:null,query:'',offset:(stops[i-1].offset+stops[i].offset)/2,phase:'flat',same:false});invalidateTour();renderStops()};
+for(const k of ['tourTerrain','tourEffort','tourSun'])$(k).onchange=()=>{invalidateTour();renderStops()};$('tourStart').onchange=()=>{invalidateTour();renderStops()};
 function tourSpec(){return {type:$('routeType').value,terrain:$('tourTerrain').value,effort:$('tourEffort').value,sun:$('tourSun').value,stops:clone(stops)}}
 async function plan(){
  const token=++tourToken;lastTour=null;$('tourResult').innerHTML='';$('tourMessage').textContent='Pridobivam vremenske podatke…';
@@ -118,9 +174,9 @@ async function plan(){
  const duration=points.at(-1).offset;
  const forecasts=await Promise.all(points.map(s=>forecast(s.location,start+s.offset*3600,start+s.offset*3600)));
  if(token!==tourToken)return;
- const samples=points.map((s,i)=>atWeather(forecasts[i],start+s.offset*3600,s.location,s.phase));
+ const samples=points.map((s,i)=>{const prev=points[i-1],elev=s.location.elevation??forecasts[i].data.elevation,prevElev=prev?(prev.location.elevation??forecasts[i-1].data.elevation):elev;const diff=elev-prevElev;const phase=s.phase==='auto'||!s.phase?(i===0?'flat':spec.terrain==='flat'?'flat':diff>120?'up':diff< -120?'down':'flat'):s.phase;return atWeather(forecasts[i],start+s.offset*3600,s.location,phase)});
  // Endpoints only: do not present invented intermediate weather. Add a conservative descent scenario at the high stop for mountain routes.
- if(spec.terrain!=='flat')for(let i=1;i<points.length;i++){if(points[i].phase==='down'||points[i-1].phase==='up')samples.push({...samples[i-1],phase:'down',scenario:true})}
+ if(spec.terrain!=='flat')for(let i=1;i<points.length;i++){if(samples[i].phase==='down'||samples[i-1].phase==='up')samples.push({...samples[i-1],phase:'down',scenario:true})}
  samples.sort((a,b)=>a.time-b.time);
  if(samples.some(s=>!Number.isFinite(s.temp)))throw Error('Manjka temperatura na eni od postaj');
  lastTour={samples,opt:{terrain:spec.terrain,effort:spec.effort,sun:spec.sun,duration,route:true,stale:forecasts.some(o=>o.stale)},label:points.map(s=>s.location.name).join(' → '),manual:false};
@@ -154,7 +210,7 @@ $('saveLog').onclick=()=>{const x=context||lastQuick;if(!x||!x.recommendation){a
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify({schema:1,overrides,prefs,logs,favorites,quick},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='ridekit-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)};
 $('import').onclick=()=>$('importFile').click();
 $('importFile').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;const x=JSON.parse(await file.text());if(x.schema!==1||!Array.isArray(x.logs)||!Array.isArray(x.favorites)||!x.overrides||!x.prefs||typeof x.overrides!=='object'||Object.values(x.overrides).some(y=>!y||typeof y.id!=='string'||typeof y.name!=='string'||!categories[y.category])||x.logs.some(l=>!Array.isArray(l.scores)||l.scores.length!==4)||x.favorites.some(f=>!f.spec||!Array.isArray(f.spec.stops)))throw Error('Neveljavna varnostna kopija');if(!confirm('Uvoz bo nadomestil lokalne podatke. Nadaljujem?'))return;overrides=x.overrides;prefs=x.prefs;logs=x.logs;favorites=x.favorites;for(const [k,v] of Object.entries({overrides,prefs,logs,favorites}))store(k,v);if(x.quick?.location&&Number.isFinite(x.quick.location.lat)&&Number.isFinite(x.quick.location.lon)){quick=x.quick;store('quick',quick);for(const k of ['duration','terrain','effort','sun'])$(k).value=quick[k]}renderGear();renderFavorites();renderLog();refreshQuick()}catch(e){alert(e.message)}finally{e.target.value=''}};
-function showTab(next){tab=next;for(const id of ['quick','tour','gear','log'])$(id).hidden=id!==next;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===next));if(next==='log')renderLog();if(next==='gear')renderGear();window.scrollTo(0,0)}
+function showTab(next){tab=next;for(const id of ['quick','tour','gear','log'])$(id).hidden=id!==next;document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===next));if(next==='log')renderLog();if(next==='gear')renderGear();if(next==='tour')renderStops();window.scrollTo(0,0)}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
 $('sync').onclick=sync;renderStops();renderLog();sync();if(navigator.permissions?.query){navigator.permissions.query({name:'geolocation'}).then(p=>{if(p.state==='granted'&&[LJ.name,'Trenutna lokacija'].includes(quick.location.name))gps().then(loc=>{quick.location=loc;rememberQuick();refreshQuick()}).catch(()=>{})}).catch(()=>{})}
 let resumed=Date.now();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-resumed>60000){resumed=Date.now();sync()}});window.addEventListener('online',sync);

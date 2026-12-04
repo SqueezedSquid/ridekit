@@ -14,7 +14,7 @@ function recommend(config, samples, opt={}) {
      const wind=num(s.wind),gust=num(s.gust,wind);
      // No heading: conservative headwind proxy, not a medical wind-chill calculation.
      const air=Math.hypot(speed,wind*.8);
-     const solar=clamp(num(s.solar)/350,0,1.7)*(sun==="forest"?.12:sun==="open"?1:.5);
+     const solar=clamp(num(s.solar)/350,0,1.7)*(sun==="night"||s.daylight===false?0:sun==="forest"?.12:sun==="open"?1:.5);
      const rain=num(s.rain)>.1||num(s.precip)>60;
      const wet=rain?1.5:0;
      const effortHeat=effort==="hard"?3:effort==="easy"?-2:0;

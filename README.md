@@ -10,3 +10,5 @@ Quick start uses local time, duration and weather at one location. Mountain targ
 - app.js, index.html, style.css: UI and storage
 - sw.js / manifest.webmanifest / icon.svg: PWA
 - AGENTS.md: maintenance contract
+
+Update 1.1: Quick start temperature override keeps forecast wind/rain; full manual mode remains for offline use. Daylight from sunrise/sunset and is_day; night forces zero solar contribution. Precipitation total uses overlapping preceding-hour intervals, fractional hours estimated proportionally. Probability is max hourly probability, not probability for entire ride. Tour default view hides coordinates and phase controls; auto phase inferred from elevation differences, not road profile.
