@@ -124,11 +124,22 @@ function renderRecommendation(id,ctx){
  $(id).querySelectorAll('[data-explain]').forEach(b=>b.onclick=()=>{const x=lookup(b.dataset.explain);alert(x.name+'\n'+x.note+'\n'+(x.min!=null?(x.rangeSource==='user'?'Navedeno območje: ':'Deklarirano: ')+x.min+' do '+x.max+' °C':'Temperaturna meja še ni potrjena.'))});
  $(id).querySelector('[data-logride]').onclick=()=>{context=clone(ctx);showTab('log');renderLog()};
 }
+const normalizePlace=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+const localPlaces=[{name:'Planinski dom na Jančah, Slovenija',lat:46.052320,lon:14.710093,elevation:792,countryCode:'SI',aliases:['dom na jancah','jance','planinski dom jance'],source:'PZS'}];
+function mergePlaces(q,groups){
+ const query=normalizePlace(q), words=query.split(/\s+/).filter(Boolean);
+ const score=x=>{const n=normalizePlace(x.name),aliases=(x.aliases||[]).map(normalizePlace);return (n.startsWith(query)?90:n.includes(query)?65:aliases.some(s=>s.includes(query))?60:words.every(w=>n.includes(w))?40:0)+(x.countryCode==='SI'?15:0)+(x.source==='PZS'?10:0)};
+ const list=groups.flat().filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon)&&x.name).sort((a,b)=>score(b)-score(a)),out=[];
+ for(const x of list){if(out.some(y=>Math.abs(x.lat-y.lat)<.0008&&Math.abs(x.lon-y.lon)<.0008&&(normalizePlace(x.name.split(',')[0])===normalizePlace(y.name.split(',')[0]))))continue;out.push(x);if(out.length===8)break}
+ return out;
+}
 async function geocode(name,signal){
  const q=name.trim();if(q.length<2)return [];
- const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?'+new URLSearchParams({name:q,count:12,language:'sl',format:'json'}),{signal});
- if(!r.ok)throw Error('Iskanje ni dosegljivo');const data=await r.json();
- return (data.results||[]).map(x=>({name:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lon:x.longitude,elevation:x.elevation,countryCode:x.country_code})).sort((a,b)=>Number(b.countryCode==='SI')-Number(a.countryCode==='SI')).slice(0,8);
+ const local=localPlaces.filter(x=>[x.name,...x.aliases].some(s=>normalizePlace(s).includes(normalizePlace(q))));
+ // Photon is an OSM autocomplete service; keep requests modest, abort when the query changes.
+ const osm=async()=>{if(q.length<3)return [];const url='https://photon.komoot.io/api/?'+new URLSearchParams({q,limit:8,lat:46.0569,lon:14.5058});const r=await fetch(url,{signal});if(!r.ok)throw Error('Photon');const data=await r.json();return (data.features||[]).map(x=>{const p=x.properties||{},coords=x.geometry?.coordinates||[];const title=p.name||[p.street,p.housenumber].filter(Boolean).join(' ')||p.city;const parts=[title,p.city,p.state,p.country].filter(Boolean);return {name:[...new Set(parts)].join(', '),lat:coords[1],lon:coords[0],countryCode:p.countrycode?.toUpperCase(),source:'OSM'}})};
+ const towns=async()=>{const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?'+new URLSearchParams({name:q,count:8,language:'sl',format:'json'}),{signal});if(!r.ok)throw Error('Open-Meteo');const data=await r.json();return (data.results||[]).map(x=>({name:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lon:x.longitude,elevation:x.elevation,countryCode:x.country_code,source:'GeoNames'}))};
+ const answers=await Promise.allSettled([osm(),towns()]);if(signal?.aborted)throw new DOMException('Aborted','AbortError');const groups=[local,...answers.filter(x=>x.status==='fulfilled').map(x=>x.value)];if(!local.length&&answers.every(x=>x.status==='rejected'))throw Error('Iskanje ni dosegljivo');return mergePlaces(q,groups);
 }
 function attachPlaceSearch(input,clear,box,{onEdit,onPick}){
  let timer,controller,seq=0,results=[],active=-1;
@@ -140,12 +151,12 @@ function attachPlaceSearch(input,clear,box,{onEdit,onPick}){
    const found=await geocode(q,controller.signal);
    if(token!==seq||!input.isConnected||input.value.trim()!==q)return;
    results=found;box.replaceChildren();active=-1;
-   if(!found.length){message('Ni zadetkov. Poskusi drugo ime kraja.');return}
+   if(!found.length){message('Ni zadetkov. Poskusi krajše ime, bližnji kraj ali vnesi koordinate v podrobnostih lokacije.');return}
    input.setAttribute('aria-expanded','true');
    for(const [i,loc] of found.entries()){const b=document.createElement('button');b.type='button';b.id=box.id+'-option-'+i;b.setAttribute('role','option');b.setAttribute('aria-selected','false');b.textContent=loc.name+(Number.isFinite(loc.elevation)?' · '+Math.round(loc.elevation)+' m':'');b.onclick=()=>select(loc);box.append(b)}
  }catch(e){if(token===seq&&input.isConnected&&e.name!=='AbortError')message('Iskanje ni dosegljivo. Preveri internetno povezavo.')} }
  input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');input.setAttribute('aria-controls',box.id);box.setAttribute('role','listbox');box.classList.add('placeSuggestions');
- input.addEventListener('input',()=>{cancel();onEdit(input.value);const q=input.value.trim();if(q.length<2)return;const token=seq;timer=setTimeout(()=>search(q,token),280)});
+ input.addEventListener('input',()=>{cancel();onEdit(input.value);const q=input.value.trim();if(q.length<2)return;const token=seq;timer=setTimeout(()=>search(q,token),450)});
  clear.onclick=()=>{cancel();input.value='';onEdit('');input.focus()};
  input.addEventListener('keydown',ev=>{if(ev.key==='Escape'){cancel();return}if(ev.key==='ArrowDown'&&results.length){ev.preventDefault();active=(active+1)%results.length;highlight()}else if(ev.key==='ArrowUp'&&results.length){ev.preventDefault();active=active<=0?results.length-1:active-1;highlight()}else if(ev.key==='Enter'){ev.preventDefault();if(active>=0&&results[active])select(results[active]);else if(results.length===1)select(results[0]);else if(input.value.trim().length>=2&&!results.length){cancel();search(input.value.trim(),seq)}}});
  return cancel;
