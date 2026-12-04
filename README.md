@@ -20,3 +20,5 @@ UI update: grouped kit cards, readable default Large font with local size settin
 Ride guide: concise context-dependent actions for climbing, descending, hands, rain and layers. Internal heuristic scores stay internal; no displayed pseudo-temperature or repeated generic per-item explanation.
 
 Sync overview: three-way comparison of local item edits, previously stored shared config and new shared config. Unchanged fields follow remote updates; conflicting local fields remain active until user chooses. First migration without previous snapshot preserves differences. Local calibration conflicts shown separately. ChatGPT text export omits location labels and raw GPS, includes user notes (review before sharing), recommended kit and ride ratings; backups remain separate. Network-only config refresh avoids marking cached data as live.
+
+Manual refresh bypasses the ten-minute weather cache, checks shared configuration and any previously calculated tour, displays busy/finished feedback with time and partial-failure status, preserves manual temperature and local data, and checks for a newer service worker. Network requests time out after 12 seconds.
