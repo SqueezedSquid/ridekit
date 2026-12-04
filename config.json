@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2026-12-04.1",
+  "version": "2026-12-04.2",
   "items": [
     {
       "id": "base",
@@ -133,6 +133,51 @@
       "min": 3,
       "max": 8,
       "warmth": 2
+    },
+    {
+      "id": "cap500",
+      "name": "Van Rysel podloga za čelado 500",
+      "size": "UNIQUE",
+      "category": "head",
+      "label": "Kapa pod čelado",
+      "note": "ID 4448465 · dimljeno črna · 9,99 € · raztegljiva mikropletena tkanina, odvaja znoj, hitro sušenje, dodatna toplota. Deklarirano temperaturno območje in vetrna zaščita nista potrjena.",
+      "min": null,
+      "max": null,
+      "warmth": 2
+    },
+    {
+      "id": "buff",
+      "name": "BUFF s flisom",
+      "size": "",
+      "category": "neck",
+      "label": "Večnamenski ovratnik",
+      "note": "Spodnji del flis, zgornji del tanjša tkanina; osebna temperaturna meja in vodoodpornost nista znani.",
+      "min": null,
+      "max": null,
+      "warmth": 2
+    },
+    {
+      "id": "karimor",
+      "name": "Karimor",
+      "size": "",
+      "category": "gloves",
+      "label": "Prehodne rokavice",
+      "note": "Uporabnik navaja območje 7–12 °C; ni neodvisno potrjena deklaracija proizvajalca.",
+      "min": 7,
+      "max": 12,
+      "warmth": 1,
+      "rangeSource": "user"
+    },
+    {
+      "id": "runninggloves",
+      "name": "Tekaške rokavice",
+      "size": "",
+      "category": "gloves",
+      "label": "Lahke rokavice",
+      "note": "Za toplejše razmere; model in točna temperaturna meja nista znana. Začetni predlog: nad 12 °C, po potrebi pri vzponih. Zaščita pred vetrom in dežjem ni potrjena.",
+      "min": null,
+      "max": null,
+      "warmth": 0
     }
   ],
   "rules": {
@@ -176,7 +221,10 @@
     "shoes": 9,
     "deep": 3,
     "socks": 13,
-    "gloves": 8
+    "gloves": 8,
+    "head": 10,
+    "neck": 8,
+    "lightGloves": 16
   },
   "preferences": {
     "trunk": 0,

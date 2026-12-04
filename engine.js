@@ -60,7 +60,30 @@ function recommend(config, samples, opt={}) {
  choices("legs",legTarget,legTarget<r.legs?"winterlegs":"shorts");
  choices("shoes",feetTarget,feetTarget<r.shoes||samples.some(s=>s.rain>.1)?"heater":"boa");
  if(feetTarget<r.socks)choices("socks",feetTarget,feetTarget<r.deep?"deep":"winter");else warnings.push("Poletne nogavice niso potrjene v garderobi.");
- if(handsTarget<=r.gloves)choices("gloves",handsTarget,"gloves");
+ // Prefer the warmer glove in the 7–8 °C overlap if exposure is high.
+ const ownedGloves=items.filter(x=>x.category==="gloves");
+ const idealGlove=handsTarget<=r.gloves?"gloves":handsTarget<=12?"karimor":"runninggloves";
+ if(handsTarget<=num(r.lightGloves,16)){
+   const inRange=ownedGloves.filter(x=>x.min!=null&&x.max!=null&&handsTarget>=x.min&&handsTarget<=x.max&&x.preferred);
+   const g=inRange.sort((a,b)=>Math.abs(a.warmth-num(by(idealGlove)?.warmth,1))-Math.abs(b.warmth-num(by(idealGlove)?.warmth,1)))[0]||ownedGloves.find(x=>x.id===idealGlove)||ownedGloves.slice().sort((a,b)=>num(b.warmth)-num(a.warmth))[0];
+   if(g){add(g.id,"Izbira za najhladnejšo izpostavljeno fazo; meje so okvirne.");
+     if(g.id==="runninggloves")warnings.push("Tekaške rokavice: zaščita pred vetrom in osebna temperaturna meja še nista potrjeni.");
+     if(g.id==="gloves"&&warm>12&&by("karimor"))addPack("karimor","Lažja alternativa za toplejši del ture.");
+     else if(g.id==="karimor"&&warm>15&&by("runninggloves"))addPack("runninggloves","Lažja alternativa za toplejši del ture.");
+   }else warnings.push("Manjka ustrezna zaščita dlani.");
+ }
+ const headTarget=Math.min(cold,ext);
+ if(headTarget<=num(r.head,10)){
+   const cap=by("cap500")||items.find(x=>x.category==="head");
+   if(cap)add(cap.id,"Dodatna toplota pod čelado; po potrebi odstrani na toplem vzponu.");
+   else warnings.push("Zaščita glave še ni potrjena v garderobi.");
+ }
+ if(headTarget<=num(r.neck,8)){
+   const neck=by("buff")||items.find(x=>x.category==="neck");
+   if(neck)add(neck.id,"Flis za vrat; tanjšo tkanino po potrebi dvigni na hladnem spustu.");
+   else warnings.push("Zaščita vratu še ni potrjena v garderobi.");
+ }
+ if(cold<0&&(by("cap500")||by("buff")))warnings.push("Kapa in ovratnik: primernost za temperature pod ničlo in dolg spust še ni potrjena.");
  const wet=samples.some(s=>num(s.rain)>.1||num(s.precip)>60);
  if(wet)addPack("rain","Padavine: uporabi po potrebi; lahko zmanjša zračnost.");
  if(terrain!=="flat"&&(descent<9||descent<effective-3))addPack("rain","Za hladne spuste; zapri jakno pred spustom.");
@@ -68,7 +91,7 @@ function recommend(config, samples, opt={}) {
  if(activeWarm-effective>5||activeWarm>9&&result.some(x=>x.id==="solid"))warnings.push("Velik razpon toplote: na vzponu odpri zadrgo zgodaj; rezervni sloj obleci šele pred spustom.");
  for(const entry of result){
    const item=by(entry.id); const relevant=item.category==="gloves"?Math.min(cold,handsTarget):item.category==="jacket"?cold:item.category==="shoes"||item.category==="socks"?cold:item.category==="legs"?cold:effective;
-   if(item.min!=null&&relevant<item.min)warnings.push(item.name+": pod spodnjo deklarirano mejo "+item.min+" °C (napoved / dodatna izpostavljenost). Ustreznost ni zagotovljena.");
+   if(item.min!=null&&relevant<item.min)warnings.push(item.name+": pod spodnjo "+(item.rangeSource==="user"?"navedeno":"deklarirano")+" mejo "+item.min+" °C (napoved / dodatna izpostavljenost). Ustreznost ni zagotovljena.");
    if(item.max!=null&&item.category==="jacket"&&warm>item.max)warnings.push(item.name+": del ture nad deklarirano zgornjo mejo "+item.max+" °C.");
  }
  if(cold<0)warnings.push("Pod ničlo: krajša testna vožnja, previdno na ledu; preveri prste, stopala in zaščito glave/vratu.");
@@ -77,7 +100,7 @@ function recommend(config, samples, opt={}) {
  if(samples.some(s=>num(s.gust)>45))warnings.push("Močni sunki vetra: preveri razmere in varnost ture.");
  if(opt.terrain==="mountain"&&!opt.route)warnings.push("Quick start ne pozna nadmorske višine gorskega cilja. Za zanesljivejšo napoved uporabi Turo.");
  if(samples.some(s=>s.wind==null||s.solar==null||s.rain==null))warnings.push("Nekateri vremenski podatki manjkajo; ocena je manj zanesljiva.");
- if(cold<8&&!items.some(x=>x.category==="head"))warnings.push("Zaščita glave in vratu še ni potrjena v garderobi.");
+
  if(opt.route)warnings.push("Napoved samo na izbranih postajah; vmesne sence, višine in izpostavljenost so ocenjene.");
  if(opt.stale)warnings.push("Shranjena ali zastarela vremenska napoved; preveri sveže razmere.");
  return {result,pack,warnings:[...new Set(warnings)],cold,warm,effective,activeWarm,descent,ext,phases,wet};
