@@ -124,11 +124,35 @@ function renderRecommendation(id,ctx){
  $(id).querySelectorAll('[data-explain]').forEach(b=>b.onclick=()=>{const x=lookup(b.dataset.explain);alert(x.name+'\n'+x.note+'\n'+(x.min!=null?(x.rangeSource==='user'?'Navedeno območje: ':'Deklarirano: ')+x.min+' do '+x.max+' °C':'Temperaturna meja še ni potrjena.'))});
  $(id).querySelector('[data-logride]').onclick=()=>{context=clone(ctx);showTab('log');renderLog()};
 }
-async function geocode(name){const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?'+new URLSearchParams({name,count:8,language:'sl',format:'json'}));if(!r.ok)throw Error('Iskanje ni dosegljivo');const data=await r.json();return (data.results||[]).map(x=>({name:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lon:x.longitude,elevation:x.elevation}))}
-function choosePlaces(el,places,cb){el.innerHTML='';el.className='choices';if(!places.length){el.textContent='Ni zadetkov. Poskusi bližnji kraj ali vnesi koordinate v turi.';return}for(const loc of places){const b=document.createElement('button');b.textContent=loc.name+' · '+Math.round(loc.elevation??0)+' m';b.onclick=()=>{el.innerHTML='';cb(loc)};el.append(b)}}
+async function geocode(name,signal){
+ const q=name.trim();if(q.length<2)return [];
+ const r=await fetch('https://geocoding-api.open-meteo.com/v1/search?'+new URLSearchParams({name:q,count:12,language:'sl',format:'json'}),{signal});
+ if(!r.ok)throw Error('Iskanje ni dosegljivo');const data=await r.json();
+ return (data.results||[]).map(x=>({name:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lon:x.longitude,elevation:x.elevation,countryCode:x.country_code})).sort((a,b)=>Number(b.countryCode==='SI')-Number(a.countryCode==='SI')).slice(0,8);
+}
+function attachPlaceSearch(input,clear,box,{onEdit,onPick}){
+ let timer,controller,seq=0,results=[],active=-1;
+ const cancel=()=>{seq++;clearTimeout(timer);controller?.abort();results=[];active=-1;box.replaceChildren();input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant')};
+ const message=text=>{box.replaceChildren();const p=document.createElement('p');p.className='hint';p.textContent=text;box.append(p)};
+ const select=loc=>{cancel();input.value=loc.name;onPick(loc)};
+ const highlight=()=>{Array.from(box.querySelectorAll('button')).forEach((b,i)=>{b.classList.toggle('highlighted',i===active);b.setAttribute('aria-selected',String(i===active))});if(active>=0){const b=box.querySelectorAll('button')[active];input.setAttribute('aria-activedescendant',b.id);b.scrollIntoView({block:'nearest'})}else input.removeAttribute('aria-activedescendant')};
+ async function search(q,token){controller=new AbortController();message('Iščem kraje…');try{
+   const found=await geocode(q,controller.signal);
+   if(token!==seq||!input.isConnected||input.value.trim()!==q)return;
+   results=found;box.replaceChildren();active=-1;
+   if(!found.length){message('Ni zadetkov. Poskusi drugo ime kraja.');return}
+   input.setAttribute('aria-expanded','true');
+   for(const [i,loc] of found.entries()){const b=document.createElement('button');b.type='button';b.id=box.id+'-option-'+i;b.setAttribute('role','option');b.setAttribute('aria-selected','false');b.textContent=loc.name+(Number.isFinite(loc.elevation)?' · '+Math.round(loc.elevation)+' m':'');b.onclick=()=>select(loc);box.append(b)}
+ }catch(e){if(token===seq&&input.isConnected&&e.name!=='AbortError')message('Iskanje ni dosegljivo. Preveri internetno povezavo.')} }
+ input.setAttribute('role','combobox');input.setAttribute('aria-autocomplete','list');input.setAttribute('aria-expanded','false');input.setAttribute('aria-controls',box.id);box.setAttribute('role','listbox');box.classList.add('placeSuggestions');
+ input.addEventListener('input',()=>{cancel();onEdit(input.value);const q=input.value.trim();if(q.length<2)return;const token=seq;timer=setTimeout(()=>search(q,token),280)});
+ clear.onclick=()=>{cancel();input.value='';onEdit('');input.focus()};
+ input.addEventListener('keydown',ev=>{if(ev.key==='Escape'){cancel();return}if(ev.key==='ArrowDown'&&results.length){ev.preventDefault();active=(active+1)%results.length;highlight()}else if(ev.key==='ArrowUp'&&results.length){ev.preventDefault();active=active<=0?results.length-1:active-1;highlight()}else if(ev.key==='Enter'){ev.preventDefault();if(active>=0&&results[active])select(results[active]);else if(results.length===1)select(results[0]);else if(input.value.trim().length>=2&&!results.length){cancel();search(input.value.trim(),seq)}}});
+ return cancel;
+}
 async function gps(){if(!navigator.geolocation)throw Error('GPS ni na voljo');return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(p=>resolve({name:'Trenutna lokacija',lat:p.coords.latitude,lon:p.coords.longitude,elevation:Number.isFinite(p.coords.altitude)&&p.coords.altitudeAccuracy<50?p.coords.altitude:undefined}),()=>reject(Error('GPS ni dovoljen ali ni dosegljiv')),{enableHighAccuracy:false,timeout:10000,maximumAge:300000}))}
-$('gps').onclick=async()=>{try{quick.location=await gps();rememberQuick();refreshQuick()}catch(e){$('status').textContent=e.message+' · uporabljena zadnja lokacija'}};
-$('findQuick').onclick=async()=>{try{choosePlaces($('quickChoices'),await geocode($('quickPlace').value),loc=>{quick.location=loc;rememberQuick();refreshQuick()})}catch(e){$('quickChoices').textContent=e.message}};
+$('gps').onclick=async()=>{try{quick.location=await gps();cancelQuickSearch();$('quickPlace').value=quick.location.name;rememberQuick();refreshQuick()}catch(e){$('status').textContent=e.message+' · uporabljena zadnja lokacija'}};
+$('quickPlace').value=quick.location.name;const cancelQuickSearch=attachPlaceSearch($('quickPlace'),$('clearQuick'),$('quickChoices'),{onEdit:()=>{$('place').textContent=quick.location.name+' · izberi nov kraj'},onPick:loc=>{quick.location=loc;rememberQuick();refreshQuick()}});
 for(const k of ['duration','terrain','effort','sun','startMode','quickTime','manual','manualTemp','manualWind','manualRain','manualSun','tempOverride','overrideTemp'])$(k).addEventListener('change',()=>{$('quickTimeRow').hidden=$('startMode').value==='now';queueQuick()});
 $('overrideTemp').addEventListener('input',()=>{$('tempOverride').checked=true;queueQuick()});
 for(const [id,delta] of [['tempMinus',-1],['tempPlus',1]])$(id).onclick=()=>{$('tempOverride').checked=true;$('overrideTemp').value=Math.max(-30,Math.min(50,(+$('overrideTemp').value||0)+delta));queueQuick()};
@@ -142,18 +166,16 @@ function renderStops(){
  const loc=s.location;
  return '<article class="stop compactStop"><div class="between"><strong>'+(i===0?'◎ Štart':returnStop?'↩ Povratek':i===target?'⚑ Cilj':'◇ Vmesna postaja')+'</strong>'+(i>0&&i<target?'<button class="mini" data-remove="'+i+'" aria-label="Odstrani postajo">×</button>':'')+'</div>'+
  (returnStop?'<label class="check returnSame"><input type="checkbox" data-same="'+i+'" '+(same?'checked':'')+'> Nazaj na štart</label>':'')+
- '<div class="fields stopFields"><label class="wide" '+(same?'hidden':'')+'>Kraj<div class="placeInput"><input data-query="'+i+'" placeholder="'+(i===0?'Ljubljana':'Poišči kraj')+'" value="'+esc(s.query||loc?.name||'')+'"><button class="mini" data-find="'+i+'">Išči</button>'+(i===0?'<button class="mini" data-gps="'+i+'" aria-label="GPS">◎</button>':'')+'</div></label>'+
+ '<div class="fields stopFields"><label class="wide" '+(same?'hidden':'')+'>Kraj<div class="placeInput"><input autocomplete="off" autocorrect="off" spellcheck="false" data-query="'+i+'" placeholder="'+(i===0?'Ljubljana':'Poišči kraj')+'" value="'+esc(s.query||loc?.name||'')+'"><button type="button" class="mini clearPlace" data-clear="'+i+'" aria-label="Počisti kraj">×</button>'+(i===0?'<button class="mini" data-gps="'+i+'" aria-label="GPS">◎</button>':'')+'</div><div id="choices'+i+'" class="placeSuggestions" aria-live="polite"></div></label>'+
  (i>0?'<label class="wide">Ura prihoda<input data-offset="'+i+'" type="time" value="'+localTime(date).slice(11,16)+'"></label>':'')+'</div>'+
- '<div class="selectedPlace">'+esc(same?'Ista lokacija kot štart':loc?loc.name+(Number.isFinite(loc.elevation)?' · '+Math.round(loc.elevation)+' m':''):'Izberi kraj iz rezultatov iskanja')+'</div><div id="choices'+i+'"></div>'+
+ '<div class="selectedPlace">'+esc(same?'Ista lokacija kot štart':loc?loc.name+(Number.isFinite(loc.elevation)?' · '+Math.round(loc.elevation)+' m':''):'Izberi kraj iz rezultatov iskanja')+'</div>'+
  '<details class="stopAdvanced"><summary>Podrobnosti lokacije</summary><div class="fields"><label>Faza<select data-phase="'+i+'"><option value="auto">Samodejno</option><option value="flat">Ravnina</option><option value="up">Vzpon</option><option value="down">Spust</option></select></label><label>Višina (m)<input data-elev="'+i+'" type="number" value="'+esc(loc?.elevation??'')+'"></label><label>Širina<input data-lat="'+i+'" type="number" step="any" value="'+esc(loc?.lat??'')+'"></label><label>Dolžina<input data-lon="'+i+'" type="number" step="any" value="'+esc(loc?.lon??'')+'"></label></div></details></article>';
  }).join('');
  for(let i=0;i<stops.length;i++){const s=stops[i],q=k=>$('stops').querySelector('[data-'+k+'="'+i+'"]');q('phase').value=s.phase||'auto';
- q('query').oninput=e=>{s.query=e.target.value;s.location=null;invalidateTour()};
+ const selected=q('query').closest('article').querySelector('.selectedPlace');const cancelSearch=attachPlaceSearch(q('query'),q('clear'),$('choices'+i),{onEdit:value=>{s.query=value;s.location=null;s.same=false;selected.textContent='Izberi kraj iz rezultatov iskanja';invalidateTour()},onPick:loc=>{s.location=loc;s.query=loc.name;s.same=false;invalidateTour();renderStops()}});
  if(q('offset'))q('offset').onchange=e=>{const base=new Date($('tourStart').value),v=e.target.value;if(!v||!Number.isFinite(base.getTime()))return;const [hh,mm]=v.split(':').map(Number);const arrival=new Date(base);arrival.setHours(hh,mm,0,0);const previous=base.getTime()+stops[i-1].offset*3600000;while(arrival.getTime()<=previous)arrival.setDate(arrival.getDate()+1);s.offset=(arrival-base)/3600000;invalidateTour()};
  q('phase').onchange=e=>{s.phase=e.target.value;invalidateTour()};
- q('find').onclick=async()=>{try{choosePlaces($('choices'+i),await geocode(s.query||q('query').value),loc=>{s.location=loc;s.query=loc.name;s.same=false;invalidateTour();renderStops()})}catch(e){$('choices'+i).textContent=e.message}};
- q('query').onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();q('find').click()}};
- if(q('gps'))q('gps').onclick=async()=>{try{s.location=await gps();s.query=s.location.name;s.same=false;invalidateTour();renderStops()}catch(e){$('choices'+i).textContent=e.message}};
+ if(q('gps'))q('gps').onclick=async()=>{try{s.location=await gps();cancelSearch();s.query=s.location.name;s.same=false;invalidateTour();renderStops()}catch(e){$('choices'+i).textContent=e.message}};
  if(q('same'))q('same').onchange=ev=>{s.same=ev.target.checked;if(s.same)s.location=clone(stops[0].location);invalidateTour();renderStops()};
  if(q('remove'))q('remove').onclick=()=>{stops.splice(i,1);invalidateTour();renderStops()};
  for(const k of ['lat','lon','elev'])q(k).onchange=()=>{const lat=q('lat').value,lon=q('lon').value,elev=q('elev').value;if(lat!==''&&lon!==''&&Math.abs(+lat)<=90&&Math.abs(+lon)<=180){s.location={name:s.query||s.location?.name||'Ročna točka',lat:+lat,lon:+lon,elevation:elev===''?undefined:+elev};s.same=false;invalidateTour()}else{s.location=null;invalidateTour()}};
