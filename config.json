@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "version": "2026-12-04.1",
+  "items": [
+    {
+      "id": "base",
+      "name": "Van Rysel EDR",
+      "size": "L",
+      "category": "base",
+      "label": "Podmajica z dolgimi rokavi",
+      "note": "Edina potrjena podmajica · ID 4336947",
+      "min": null,
+      "max": null,
+      "warmth": 2
+    },
+    {
+      "id": "edr",
+      "name": "Van Rysel EDR",
+      "size": "L",
+      "category": "jersey",
+      "label": "Dolgi dres",
+      "note": "Prehodni dres",
+      "min": null,
+      "max": null,
+      "warmth": 2
+    },
+    {
+      "id": "solid",
+      "name": "Gobik Skimo Solid",
+      "size": "XL",
+      "category": "jacket",
+      "label": "Zimska jakna",
+      "note": "Deklarirano 0–12 °C",
+      "min": 0,
+      "max": 12,
+      "warmth": 4
+    },
+    {
+      "id": "castelli",
+      "name": "Castelli Entrata VI",
+      "size": "L",
+      "category": "jersey",
+      "label": "Kratki dres",
+      "note": "Poletni dres",
+      "min": null,
+      "max": null,
+      "warmth": 0
+    },
+    {
+      "id": "rain",
+      "name": "Van Rysel RACER Ultralight Rain",
+      "size": "L",
+      "category": "shell",
+      "label": "Dežna jakna",
+      "note": "Za padavine in dodatno zaščito pred vetrom",
+      "min": null,
+      "max": null,
+      "warmth": 1
+    },
+    {
+      "id": "winterlegs",
+      "name": "Van Rysel RACER Winter",
+      "size": "XL",
+      "category": "legs",
+      "label": "Dolge hlače",
+      "note": "Temperaturne meje so okvirne",
+      "min": null,
+      "max": null,
+      "warmth": 3
+    },
+    {
+      "id": "shorts",
+      "name": "Gobik Absolute 7.0",
+      "size": "XL",
+      "category": "legs",
+      "label": "Kratke hlače",
+      "note": "Poletne hlače",
+      "min": null,
+      "max": null,
+      "warmth": 0
+    },
+    {
+      "id": "heater",
+      "name": "Scott MTB Heater GORE-TEX",
+      "size": "46",
+      "category": "shoes",
+      "label": "Zimski SPD čevlji",
+      "note": "Izolacija in zaščita pred vlago; osebna meja še neznana",
+      "min": null,
+      "max": null,
+      "warmth": 3
+    },
+    {
+      "id": "boa",
+      "name": "Scott MTB Comp BOA",
+      "size": "45",
+      "category": "shoes",
+      "label": "SPD čevlji",
+      "note": "Običajni čevlji",
+      "min": null,
+      "max": null,
+      "warmth": 0
+    },
+    {
+      "id": "winter",
+      "name": "Gobik Winter",
+      "size": "",
+      "category": "socks",
+      "label": "Zimske nogavice",
+      "note": "Osebna temperaturna meja še neznana",
+      "min": null,
+      "max": null,
+      "warmth": 2
+    },
+    {
+      "id": "deep",
+      "name": "Gobik Deep Winter",
+      "size": "",
+      "category": "socks",
+      "label": "Tople zimske nogavice",
+      "note": "Osebna temperaturna meja še neznana",
+      "min": null,
+      "max": null,
+      "warmth": 3
+    },
+    {
+      "id": "gloves",
+      "name": "Van Rysel Winter",
+      "size": "XL",
+      "category": "gloves",
+      "label": "Zimske rokavice",
+      "note": "Softermic 120 g · ID 2670486 · uporabnik potrjuje 3–8 °C",
+      "min": 3,
+      "max": 8,
+      "warmth": 2
+    }
+  ],
+  "rules": {
+    "top": [
+      {
+        "below": -3,
+        "ids": [
+          "base",
+          "edr",
+          "solid"
+        ]
+      },
+      {
+        "below": 8,
+        "ids": [
+          "base",
+          "solid"
+        ]
+      },
+      {
+        "below": 15,
+        "ids": [
+          "base",
+          "edr"
+        ]
+      },
+      {
+        "below": 18,
+        "ids": [
+          "edr"
+        ]
+      },
+      {
+        "below": 99,
+        "ids": [
+          "castelli"
+        ]
+      }
+    ],
+    "legs": 15,
+    "shoes": 9,
+    "deep": 3,
+    "socks": 13,
+    "gloves": 8
+  },
+  "preferences": {
+    "trunk": 0,
+    "legs": 0,
+    "feet": 0,
+    "hands": 0
+  }
+}

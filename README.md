@@ -1,2 +1,12 @@
-# ridekit
-Personal cycling wardrobe and weather-based clothing advisor.
+# RideKit V1
+
+Personal cycling clothing advisor (Slovenian), iPhone-first static PWA. Enable GitHub Pages from main / root. No API keys. Weather by Open-Meteo; geocoding by Open-Meteo. The public configuration contains wardrobe and heuristic rules only. GPS and ride logs remain local except coordinates sent to the weather API when requesting forecasts. Local changes override shared configuration; export backups to share with ChatGPT or transfer devices. The app does not upload diary or local overrides. Use config.json to maintain shared gear. For recommendations involving new items, update rules or set preferred with a confirmed temperature range and appropriate insulation/category. GPX is deferred.
+
+Quick start uses local time, duration and weather at one location. Mountain targets need Tour. Tour uses actual forecast points and user-estimated arrival times, not a routed road or invented intermediate forecasts. Enter coordinates/elevation manually if geocoding cannot resolve a summit. Forecast caches can be stale and are marked. The clothing engine uses provisional heuristic thresholds, not a validated physiological model; manufacturer limits and weather uncertainty remain warnings. User can adjust personal preferences; three similar ratings may change them by 0.5 points. This is not a safety guarantee. Offline shell requires one successful online load. Use Safari Add to Home Screen. 
+
+## Files
+- config.json: shared wardrobe, rules, preferences
+- engine.js: pure recommendation engine
+- app.js, index.html, style.css: UI and storage
+- sw.js / manifest.webmanifest / icon.svg: PWA
+- AGENTS.md: maintenance contract
