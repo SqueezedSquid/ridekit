@@ -16,3 +16,5 @@ Update 1.1: Quick start temperature override keeps forecast wind/rain; full manu
 Place autocomplete: OpenStreetMap via Photon (public best-effort service) plus Open-Meteo GeoNames. Search attribution: © OpenStreetMap contributors (https://www.openstreetmap.org/copyright). Local verified fallback for Planinski dom na Jančah: PZS E6, https://obhodnice.pzs.si/index.php?pid=17 (792 m, 46.052320, 14.710093). OSM results without elevation use Open-Meteo terrain elevation rather than inventing a value.
 
 UI update: grouped kit cards, readable default Large font with local size setting, short severity-coded expandable alerts, Thermo SVG and PNG home screen icon. Warning thresholds remain unchanged; visual text distinguishes estimated risk from certainty.
+
+Ride guide: concise context-dependent actions for climbing, descending, hands, rain and layers. Internal heuristic scores stay internal; no displayed pseudo-temperature or repeated generic per-item explanation.

@@ -129,6 +129,39 @@ function compactWarning(message,out){
  if(w.startsWith("Shranjena ali"))return {title:"Zastarela vremenska napoved",level:"warn",detail:w};
  return {title:w.replace(/\.$/,""),level:"warn",detail:w};
 }
+function rideGuide(out,ctx,c){
+ const opt=ctx.opt||{}, phases=out.phases||[], samples=ctx.samples||[];
+ const lookup=id=>c.items.find(x=>x.id===id&&!x.disabled);
+ const worn=id=>out.result.some(x=>x.id===id), packed=id=>out.pack.some(x=>x.id===id);
+ const hasUp=phases.some(x=>x.phase==='up'),hasDown=phases.some(x=>x.phase==='down');
+ const cold=out.cold,warm=out.warm, wind=Math.max(0,...samples.map(x=>Number(x.wind)||0));
+ const rain=out.wet, sun=opt.sun==='night'||samples.every(x=>x.daylight===false)?'night':phases.some(x=>x.solar>.25)?'sun':'low';
+ const lines=[];
+ const put=(icon,title,body,tone='neutral')=>lines.push({icon,title,body,tone});
+ const top=out.result.map(x=>lookup(x.id)).filter(x=>x&&['base','jersey','jacket'].includes(x.category));
+ if(top.length){
+   const layers=top.length>1?top.length+' sloja'+(top.length===3?'':''):'1 sloj';
+   const wording=top.length===3?'3 sloji':layers;
+   const body=top.length>1?'Več slojev zadrži toploto, ne da bi se moral že na začetku obleči za najhladnejši spust.':'En sloj za aktivno vožnjo v toplejših razmerah.';
+   put('layers',wording+' na trupu',body);
+ }
+ if(hasUp)put('up','Na vzponu',worn('solid')||worn('edr')?'Odpri zadrgo, še preden se spotiš. '+(worn('cap500')||worn('buff')?'Po potrebi odstrani kapo ali BUFF.':'Rezervni sloj naj ostane v torbi.'):'Med naporom se telo segreva. Prilagodi tempo in prezračevanje.', 'warm');
+ if(hasDown)put('down','Pred spustom',(worn('solid')||worn('edr')?'Zapri zadrgo. ':'')+(packed('rain')?'Po potrebi obleci Ultralight Rain proti vetru. ':'')+(packed('edr')?'Če te zebe, dodaj dolgi dres. ':'')+(worn('buff')?'Dvigni BUFF čez vrat.':'')||'Na spustu proizvajaš manj toplote; veter te hitreje ohlaja.','cool');
+ const glove=out.result.map(x=>lookup(x.id)).find(x=>x?.category==='gloves');
+ const gloveRisk=out.warnings.some(w=>w.startsWith('Manjka ustrezna zaščita dlani')||(glove&&w.startsWith(glove.name+': pod spodnjo')));
+ if(gloveRisk||out.ext<0)put('hand',gloveRisk?'Dlani: premalo tople rokavice':'Dlani in stopala',gloveRisk?'Izbrane rokavice so najprimernejše med razpoložljivimi, a za najhladnejši del morda ne zadostujejo.':'Pri dolgem spustu so prsti bolj izpostavljeni mrazu kot trup.','danger');
+ else if(glove)put('hand','Zaščita dlani',glove.name+' · '+(glove.min!=null&&glove.max!=null?'območje '+glove.min+'–'+glove.max+' °C.':'temperaturna meja še ni potrjena.'),'neutral');
+ if(rain)put('rain','Možne padavine',packed('rain')?'Dežno jakno imej pri roki; obleci jo, ko jo potrebuješ.':'Zaščita pred mokroto je pomembna; preveri, ali imaš primeren sloj.','cool');
+ if(warm-cold>=7)put('range','Velik temperaturni razpon', 'Od '+tempLabel(cold)+' do '+tempLabel(warm)+'. Sloje prilagajaj med vožnjo.','warm');
+ const factors=[{title:'Teren',value:opt.terrain==='flat'?'Ravnina':opt.terrain==='mountain'?'Gorsko':'Razgibano'},{title:'Napor',value:opt.effort==='hard'?'Visok':opt.effort==='easy'?'Lahkoten':'Zmeren'},{title:'Veter',value:wind?Math.round(wind)+' km/h':'0 km/h'},{title:'Sonce',value:sun==='night'?'Noč':sun==='sun'?(opt.sun==='forest'?'Senca / gozd':'Sončno'):'Malo ali brez'}];
+ return {lines,factors,route:!!opt.route,stale:!!opt.stale};
+}
+function renderRideGuide(out,ctx,c,info){
+ const g=rideGuide(out,ctx,c);
+ const paths={layers:'M3 8l9-5 9 5-9 5-9-5z M3 12l9 5 9-5 M3 16l9 5 9-5',up:'M3 18l7-9 4 4 7-9 M15 4h6v6',down:'M3 5l7 9 4-4 7 9 M15 19h6v-6',hand:'M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-1c-3 0-5-2-7-5l-2-3a1.5 1.5 0 0 1 2-2l2 2',rain:'M5 15a4 4 0 0 1-1-8 7 7 0 0 1 13-1 5 5 0 0 1 1 10 M8 18l-1 3 M13 18l-1 3 M18 18l-1 3',range:'M5 12h14 M8 8l-4 4 4 4 M16 8l4 4-4 4'};
+ const svg=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
+ return '<details class="rideGuide"><summary>Kako se obleči med vožnjo?<span aria-hidden="true" class="guideChevron"></span></summary><div class="guideFactors">'+g.factors.map(x=>'<div><small>'+esc(x.title)+'</small><strong>'+esc(x.value)+'</strong></div>').join('')+'</div><div class="guideSteps">'+g.lines.map(x=>'<div class="guideStep '+x.tone+'"><div class="guideIcon">'+svg(x.icon)+'</div><div><strong>'+esc(x.title)+'</strong><p>'+esc(x.body)+'</p></div></div>').join('')+'</div><p class="guideNote">'+esc(g.route?'Razmere so ocenjene na izbranih postajah.':'Razmere so ocenjene glede na izbrani teren in napoved.')+' Priporočila še prilagajava tvojim izkušnjam.</p>'+ (info.length?'<div class="guideNotes">'+info.map(w=>'<p>'+esc(w.title)+'</p>').join('')+'</div>':'')+'</details>';
+}
 function renderRecommendation(id,ctx){
  const c=config(),out=recommend(c,ctx.samples,ctx.opt);if(!out){$(id).textContent='Ni dovolj podatkov za priporočilo.';return}
  ctx.recommendation=out;
@@ -151,7 +184,7 @@ function renderRecommendation(id,ctx){
    html+='<article class="kitGroup'+(danger?' kitDanger':'')+'">'+icon({id:'group',category})+'<div class="kitGroupContent"><h3>'+esc(label)+'</h3>'+entries.map(x=>row(x)).join('')+(danger?'<p class="kitRisk">⚠ Tveganje za hladne dlani</p>':'')+'</div></article>';
  }
  if(out.pack.length)html+='<article class="kitGroup packGroup"><div class="ico" aria-hidden="true">↗</div><div class="kitGroupContent"><h3>Vzemi s seboj</h3>'+out.pack.map(x=>row(x,true)).join('')+'</div></article>';
- html+='<details><summary>Zakaj to priporočilo? · ocena</summary><p class="hint">Ločene hevristične ocene za aktivni del, spust in okončine. Niso izmerjene občutene temperature. Vpliv sonca, vetra in napora je približen. Vmesna mikroklima ni znana.</p><p>Aktivni indeks: '+tempLabel(out.effective)+' · spust / najhladnejša faza: '+tempLabel(out.descent)+' · okončine: '+tempLabel(out.ext)+'</p>'+out.result.map(x=>'<p class="hint">'+esc(lookup(x.id).name)+': '+esc(x.reason)+'</p>').join('')+unique.filter(w=>w.level==='info').map(w=>'<p class="hint">'+esc(w.detail)+'</p>').join('')+'</details><button class="full" data-logride="'+id+'">Zabeleži izkušnjo vožnje</button>';
+ html+=renderRideGuide(out,ctx,c,unique.filter(w=>w.level==='info'))+'<button class="full" data-logride="'+id+'">Zabeleži izkušnjo vožnje</button>';
  $(id).innerHTML=html;
  $(id).querySelectorAll('[data-explain]').forEach(b=>b.onclick=()=>{const x=lookup(b.dataset.explain);const entry=[...out.result,...out.pack].find(y=>y.id===x.id);alert(x.name+'\n'+(x.note||'')+'\n'+(x.min!=null?(x.rangeSource==='user'?'Navedeno območje: ':'Deklarirano: ')+x.min+' do '+x.max+' °C':'Temperaturna meja še ni potrjena.')+'\n\n'+(entry?.reason||''))});
  $(id).querySelector('[data-logride]').onclick=()=>{context=clone(ctx);showTab('log');renderLog()};
